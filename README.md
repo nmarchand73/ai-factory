@@ -153,6 +153,7 @@ Dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/d
 - **[Manual](docs/manuel-factory.html)** (English and French, interactive), or
   [view it in the browser](https://htmlpreview.github.io/?https://github.com/nmarchand73/ai-factory/blob/main/docs/manuel-factory.html)
 - [Agent evals and confidence](docs/EVALS.md) · [Self-improvement](docs/EVOLUTION.md) · [Health KPIs](docs/HEALTH.md)
+- [KiroCrew executor](docs/KIROCREW.md) · [runbook](docs/KIROCREW_RUNBOOK.md) (optional Phase 1 gateway; default remains Claude)
 - [AGENTS.md](AGENTS.md): rules for working on the factory itself
 
 ## Configuration and tests
@@ -160,16 +161,21 @@ Dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/d
 `factory/config.json`: `concurrency`, `max_rounds`, reviewer models per risk and per surface, projects under `targets`,
 prices for the cost report. Agent models are the `model:` line of `.claude/agents/*.md`; restart the session after editing one.
 
+Optional executor: `FACTORY_EXECUTOR=crew|claude` (default **crew** after golden e2e). Crew costs come from
+session `turn_stats.cost_usd` when present — see [KIROCREW.md](docs/KIROCREW.md). Do not invent costs.
+
 ```bash
-python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py
+python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py
+factory/bin/kiro-agents generate --check
 ```
 
 ## Layout
 
 ```
-.claude/skills/factory, .claude/agents    the orchestrator and the 9 agents
+.claude/skills/factory, .claude/agents    the orchestrator and the stage agents
+.kiro/agents/factory-*.json               Crew agent specs (generated; evolve refreshes)
 factory/                                  config.json, bin/ (the scripts), dashboard.html, evolution/
-evals/                                    eval cases, fixtures and judge rubrics
+evals/                                    eval cases, fixtures, judge rubrics, baselines/
 targets/<name>/checks.sh, notes.md        per-project checks and guidance
-docs/                                     manual, EVALS, EVOLUTION, HEALTH, screenshots
+docs/                                     manual, EVALS, EVOLUTION, HEALTH, KIROCREW, screenshots
 ```

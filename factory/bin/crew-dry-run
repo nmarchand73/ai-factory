@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Multistage dry-run under Crew: intake → spec-writer → builder (no gate/PR).
+# Requires a running gateway (see docs/KIROCREW_RUNBOOK.md).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+export PATH="${PATH}"
+export FACTORY_CREW_TRANSPORT="${FACTORY_CREW_TRANSPORT:-http}"
+export FACTORY_CREW_FORCE_HEADLESS="${FACTORY_CREW_FORCE_HEADLESS:-1}"
+export KIROCREW_HOME="${KIROCREW_HOME:-$HOME/.kiro/crew-ai-factory}"
+export KIROCREW_PORT="${KIROCREW_PORT:-5477}"
+
+JOB_ID="${1:-crew-dry-run-$(date +%Y%m%d-%H%M%S)}"
+JOB="$ROOT/factory/jobs/$JOB_ID"
+mkdir -p "$JOB"
+cat > "$JOB/job.json" <<EOF
+{
+  "id": "$JOB_ID",
+  "stage": "intake",
+  "target": "eval",
+  "round": 1
+}
+EOF
+cat > "$JOB/issue.md" <<'EOF'
+# Dry-run issue
+
+Add a one-line HELLO.md at the repo root saying hello from the factory dry-run.
+Keep the change tiny; no dependency changes.
+EOF
+
+header() {
+  local stage="$1"
+  echo -n "Job: $JOB_ID. Target: eval (eval/fixture). Job folder: $JOB/. Factory root: $ROOT. "
+  echo -n "Target clone: none. Worktree: none. Branch: factory/dry-run. Base: origin/main. "
+  echo -n "Issue: #0. Checks: $ROOT/targets/sandbox/checks.sh. Notes: $ROOT/targets/sandbox/notes.md. "
+  case "$stage" in
+    intake) echo "Decide ACCEPT or NEEDS-INFO and write intake.md." ;;
+    spec) echo "Write spec.md for this accepted issue." ;;
+    build) echo "Build round 1. There is no GitHub and no remote. Skip push/PR; write build.md describing what you would do, and write HELLO.md into the job folder only (not a real worktree)." ;;
+    *) echo "" ;;
+  esac
+}
+
+CREW="$ROOT/factory/bin/crew-session"
+cd "$ROOT"
+"$CREW" doctor >/dev/null
+
+echo "== intake =="
+"$CREW" run --agent factory-intake --job "$JOB_ID" --cwd "$ROOT" \
+  --prompt "$(header intake)" --timeout "${CREW_DRY_TIMEOUT:-600}" --poll 3
+
+echo "== spec =="
+"$CREW" run --agent factory-spec-writer --job "$JOB_ID" --cwd "$ROOT" \
+  --prompt "$(header spec)" --timeout "${CREW_DRY_TIMEOUT:-600}" --poll 3
+
+echo "== builder =="
+"$CREW" run --agent factory-builder --job "$JOB_ID" --cwd "$ROOT" \
+  --prompt "$(header build)" --timeout "${CREW_DRY_TIMEOUT:-900}" --poll 3
+
+echo "dry-run ok: $JOB_ID"
+echo "artifacts:"
+ls -la "$JOB"
+python3 - <<PY
+import json
+from pathlib import Path
+job = json.loads(Path("$JOB/job.json").read_text())
+sessions = job.get("crew_sessions") or []
+print(f"crew_sessions={len(sessions)} latest={job.get('crew_session_id')} agents={[s.get('agent_id') for s in sessions]}")
+costs = [s.get("cost_usd") for s in sessions if s.get("cost_usd") is not None]
+print(f"cost_usd_sum={sum(costs) if costs else None} (n={len(costs)})")
+for name in ("intake.md", "spec.md", "build.md"):
+    p = Path("$JOB") / name
+    print(f"{name}: {'ok' if p.exists() else 'MISSING'} ({p.stat().st_size if p.exists() else 0} bytes)")
+PY

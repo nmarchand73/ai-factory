@@ -7,5 +7,6 @@ node_modules/
 __pycache__/
 /factory/evals/
 /factory/metrics.json
+/factory/.crew-mock/
 
 .DS_Store

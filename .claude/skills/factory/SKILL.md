@@ -96,12 +96,39 @@ context). The cost is the size of the context times the number of turns, so spen
 
 ## Spawning agents
 
+`FACTORY_EXECUTOR` selects where stage agents run (default `crew` after golden
+`005-add-a-clamp-min`; set `claude` to use the Agent tool):
+
+| Value | How to spawn |
+|---|---|
+| `crew` (default) | `factory/bin/crew-session run` with Kiro agent `factory-<name>` (start+wait+stamp) |
+| `claude` | Agent tool, background, `subagent_type` = agent name |
+
+Never embed raw Crew RPC in this skill: **`factory/bin/crew-session` is the sole Crew API**. Agent prompts for Crew live in `.kiro/agents/factory-*.json` (generated from `.claude/agents/*.md`; refreshed by `evolve apply` / `kiro-agents generate`).
+
+### Claude path (`FACTORY_EXECUTOR=claude`)
+
 Spawn every agent with the Agent tool, in the background, with
 `subagent_type` set to the agent's name. Pass `model` from `job.json`
 `agents` for the reviewers, and never for intake, spec-writer, builder or
 approver: their frontmatter sets it. Each agent replies with one line;
 you are notified when it finishes, and you advance that job then. While agents
 run, don't poll and don't wait: end your turn with a one-line status.
+
+### Crew path (`FACTORY_EXECUTOR=crew`)
+
+For each stage agent (sequential stages):
+
+1. Build the same `<header>` prompt as below.
+2. `factory/bin/crew-session run --agent factory-<name> --job <id> --cwd <factory-root> --prompt '<header>…'`
+   (reviewers: `factory-reviewer-<r>`; builder: `factory-builder` — no SendMessage resume; start a new session per round with the round context in the prompt).
+   `run` is start → wait → stamp on `job.json` when it exists. Prefer it over calling start/wait/stamp separately.
+3. For **parallel reviewers**: `start` all, then `wait` each (or one `run` per reviewer if sequential is fine); each successful finish stamps its session.
+4. Advance the job exactly as in **Advancing a job**.
+
+E2e / sandbox: use the factory's Crew approval profile (`docs/KIROCREW.md`) so
+merge/`gh`/writes do not hang on interactive approvals. Cost may be **degraded**
+under Crew when transcripts do not map to Claude's layout — never invent costs.
 
 Every prompt starts with the job's header, built from `job.json`:
 
@@ -270,16 +297,21 @@ that agent's cases; `<agent> <case>` runs one. List them with
 up to `concurrency` of them at once. For each case:
 
 1. `factory/bin/eval prepare <agent> <case> --run <id>` prints JSON with
-   `run_dir` and `prompt`. Don't edit the case's files.
-2. Spawn the agent in the background with `subagent_type` set to its name and
-   the `prompt` from the JSON **verbatim** (it already starts with the job
-   header). Pass no `model` unless the user asked to compare a model.
+   `run_dir`, `prompt`, `crew_agent`, and `executor`. Don't edit the case's files.
+2. Run the agent:
+   - `FACTORY_EXECUTOR=claude`: spawn in the background with
+     `subagent_type` set to its name and the `prompt` **verbatim**. Pass no
+     `model` unless the user asked to compare a model.
+   - `FACTORY_EXECUTOR=crew`: `factory/bin/eval execute <run_dir>` (uses
+     `crew-session` with `factory-<agent>`). Process/transcript criteria may
+     degrade; output expectations still apply.
 3. When it returns, run `factory/bin/eval check <run_dir>`. It prints PASS or
    FAIL with the expectations that failed, writes `result.json`, and records
-   the process metrics from the agent's transcript.
+   the process metrics from the agent's transcript (when present).
 4. Unless the user said to skip the judge: `factory/bin/eval judge-prep
-   --run-dir <run_dir>` prints JSON with `prompt`; spawn `eval-judge` with it
-   verbatim. It writes `judge.json` in the run folder.
+   --run-dir <run_dir>` prints JSON with `prompt`; spawn `eval-judge` (Claude)
+   or `factory/bin/crew-session` with `factory-eval-judge` when executor is
+   `crew`. It writes `judge.json` in the run folder.
 
 When every case is done, run `factory/bin/eval report` and show the table:
 the case results (PASS or FAIL per case) and the new confidence scores. Say

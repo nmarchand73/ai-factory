@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Generate `.kiro/agents/factory-*.json` from `.claude/agents/*.md`.
+
+Source of truth for prompts remains the markdown files until `evolve apply`
+writes them; this generator (and CI parity check) keeps the Kiro JSON roster
+in sync for FACTORY_EXECUTOR=crew.
+
+Usage:
+  kiro-agents generate [--check]   write (or check) .kiro/agents/factory-*.json
+  kiro-agents map                  print the field map as JSON
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MD_DIR = ROOT / ".claude" / "agents"
+OUT_DIR = ROOT / ".kiro" / "agents"
+
+# Claude Code tool names → Kiro Crew tool ids (Phase 1: permissive).
+TOOL_MAP = {
+    "Read": "fs_read",
+    "Grep": "grep",
+    "Glob": "glob",
+    "Bash": "execute_bash",
+    "Edit": "fs_write",
+    "Write": "fs_write",
+}
+
+# Claude Code model aliases → Crew model field (Claude ACP harness).
+MODEL_MAP = {
+    "opus": "claude-opus",
+    "sonnet": "claude-sonnet",
+    "haiku": "claude-haiku",
+}
+
+# Order from the Phase 1 plan.
+ROSTER = [
+    "intake",
+    "builder",
+    "spec-writer",
+    "reviewer-code",
+    "reviewer-ux",
+    "reviewer-ui",
+    "reviewer-security",
+    "approver",
+    "retrospective",
+    "eval-judge",
+]
+
+PROTECTED = {"eval-judge", "retrospective"}
+
+
+def die(msg, code=1):
+    print(f"kiro-agents: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def parse_md(path: Path):
+    text = path.read_text()
+    if not text.startswith("---"):
+        die(f"{path.name}: missing frontmatter")
+    end = text.find("\n---", 3)
+    if end < 0:
+        die(f"{path.name}: unclosed frontmatter")
+    fm_raw = text[3:end].strip()
+    body = text[end + 4:].lstrip("\n")
+    fm = {}
+    for line in fm_raw.splitlines():
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        if line.startswith(" ") or line.startswith("\t"):
+            # nested hooks block — ignore for Kiro JSON (Phase 1)
+            continue
+        if ":" not in line:
+            continue
+        key, _, val = line.partition(":")
+        fm[key.strip()] = val.strip()
+    return fm, body
+
+
+def tools_from_fm(fm):
+    raw = fm.get("tools", "")
+    names = [t.strip() for t in raw.split(",") if t.strip()]
+    out = []
+    for n in names:
+        mapped = TOOL_MAP.get(n)
+        if mapped and mapped not in out:
+            out.append(mapped)
+    # Phase 1 permissive extras so Crew sessions can read docs / search.
+    for extra in ("fs_read", "grep", "glob"):
+        if extra not in out:
+            out.append(extra)
+    return out
+
+
+def build_spec(role: str, fm: dict, body: str):
+    name = f"factory-{role}"
+    tools = tools_from_fm(fm)
+    model = MODEL_MAP.get(fm.get("model", "sonnet"), fm.get("model", "claude-sonnet"))
+    return {
+        "name": name,
+        "description": fm.get("description") or f"Factory agent {role}",
+        "model": model,
+        "prompt": body.strip() + "\n",
+        "tools": tools,
+        # Phase 1: start permissive; tighten in Phase 2.
+        "allowedTools": list(tools),
+        "factory": {
+            "role": role,
+            "source": f".claude/agents/{role}.md",
+            "protected": role in PROTECTED,
+            "prompt_sha256": hashlib.sha256(body.strip().encode()).hexdigest(),
+        },
+    }
+
+
+def field_map():
+    return {
+        "from": ".claude/agents/<role>.md",
+        "to": ".kiro/agents/factory-<role>.json",
+        "fields": {
+            "body": "prompt",
+            "frontmatter.model": "model (via MODEL_MAP)",
+            "frontmatter.tools": "tools + allowedTools (via TOOL_MAP)",
+            "frontmatter.name": "factory-<name>",
+            "frontmatter.description": "description",
+            "hooks": "ignored in Phase 1 (builder Stop hook stays Claude-side)",
+        },
+        "roster": ROSTER,
+        "protected": sorted(PROTECTED),
+        "tool_map": TOOL_MAP,
+        "model_map": MODEL_MAP,
+    }
+
+
+def generate(check_only=False):
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    written = []
+    drift = []
+    for role in ROSTER:
+        md = MD_DIR / f"{role}.md"
+        if not md.exists():
+            die(f"missing {md}")
+        fm, body = parse_md(md)
+        spec = build_spec(role, fm, body)
+        out = OUT_DIR / f"factory-{role}.json"
+        text = json.dumps(spec, indent=2) + "\n"
+        if check_only:
+            if not out.exists():
+                drift.append(f"missing {out.relative_to(ROOT)}")
+            else:
+                existing = json.loads(out.read_text())
+                # Compare prompt body hash + tools + model.
+                want = {
+                    "prompt": spec["prompt"],
+                    "model": spec["model"],
+                    "tools": spec["tools"],
+                    "allowedTools": spec["allowedTools"],
+                    "description": spec["description"],
+                }
+                got = {
+                    "prompt": existing.get("prompt"),
+                    "model": existing.get("model"),
+                    "tools": existing.get("tools"),
+                    "allowedTools": existing.get("allowedTools"),
+                    "description": existing.get("description"),
+                }
+                if want != got:
+                    drift.append(f"drift {out.relative_to(ROOT)}")
+        else:
+            out.write_text(text)
+            written.append(str(out.relative_to(ROOT)))
+    if check_only:
+        if drift:
+            for d in drift:
+                print(d)
+            die(f"{len(drift)} agent file(s) out of sync; run factory/bin/kiro-agents generate")
+        print("kiro-agents: ok")
+        return
+    print(json.dumps({"written": written, "count": len(written)}, indent=2))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="kiro-agents")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("generate")
+    g.add_argument("--check", action="store_true")
+    m = sub.add_parser("map")
+    args = p.parse_args()
+    if args.cmd == "map":
+        print(json.dumps(field_map(), indent=2))
+    elif args.cmd == "generate":
+        generate(check_only=args.check)
+    else:
+        die(f"unknown {args.cmd}")
+
+
+if __name__ == "__main__":
+    main()

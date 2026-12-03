@@ -24,7 +24,10 @@ jobs:
       - name: Unit tests
         env:
           BROWSE_NO_SANDBOX: "1"   # the runner image restricts Chrome's sandbox
-        run: python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py
+          FACTORY_CREW_TRANSPORT: mock
+        run: python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py
+      - name: Kiro agent prompt parity
+        run: factory/bin/kiro-agents generate --check
       - name: docs/EVALS.md is up to date
         run: |
           factory/bin/eval docs > /tmp/EVALS.md

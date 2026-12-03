@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Human/live smoke for Phase 1 Crew adapter. Requires a running gateway:
+#   export KIROCREW_HOME=$HOME/.kiro/crew-ai-factory KIROCREW_PORT=5477
+#   kirocrew gateway --port 5477 --approval reads --no-crons
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+export PATH="${PATH}"
+export FACTORY_CREW_TRANSPORT="${FACTORY_CREW_TRANSPORT:-http}"
+export FACTORY_CREW_FORCE_HEADLESS="${FACTORY_CREW_FORCE_HEADLESS:-1}"
+cd "$ROOT"
+"$ROOT/factory/bin/crew-session" doctor
+OUT=$("$ROOT/factory/bin/crew-session" start --agent kirocrew-lite --job smoke \
+  --cwd "$ROOT" --prompt "Reply with exactly PONG. No tools.")
+echo "$OUT"
+SID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])' <<<"$OUT")
+"$ROOT/factory/bin/crew-session" wait "$SID" --timeout 180 --poll 3
+echo "smoke ok: $SID"

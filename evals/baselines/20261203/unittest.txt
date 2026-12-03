@@ -1,0 +1,8 @@
+...................................................................................................................../opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/case.py:669: ResourceWarning: unclosed <socket.socket fd=5, family=2, type=1, proto=0, laddr=('127.0.0.1', 50570)>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.s...........
+----------------------------------------------------------------------
+Ran 130 tests in 62.305s
+
+OK (skipped=1)

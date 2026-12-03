@@ -495,8 +495,44 @@ def cost_breakdown(job):
     share = orchestration_costs()[0].get(job["id"], 0.0)
     if share:
         by_agent["orchestrator"] = share
+    # Crew sessions stamped by factory/bin/crew-session (Phase 1).
+    for sess in job.get("crew_sessions") or []:
+        agent = sess.get("agent_id") or "crew"
+        usd = sess.get("cost_usd")
+        if usd is None and sess.get("transcript_path"):
+            usd = crew_transcript_cost(sess["transcript_path"])
+        if usd:
+            by_agent[agent] = by_agent.get(agent, 0.0) + float(usd)
     by_agent = {a: round(c, 4) for a, c in sorted(by_agent.items())}
     return round(sum(by_agent.values()), 4), by_agent
+
+
+def crew_transcript_cost(transcript_path):
+    """Sum meta.turn_stats.cost_usd from a KiroCrew session jsonl, or None."""
+    path = Path(transcript_path)
+    if not path.exists():
+        return None
+    total = 0.0
+    found = False
+    try:
+        with path.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if entry.get("role") != "assistant":
+                    continue
+                stats = (entry.get("meta") or {}).get("turn_stats") or {}
+                if stats.get("cost_usd") is not None:
+                    total += float(stats["cost_usd"])
+                    found = True
+    except OSError:
+        return None
+    return round(total, 6) if found else None
 
 
 # ---- Sync: fields derived from files ---------------------------------------
