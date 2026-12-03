@@ -16,3 +16,5 @@ __pycache__/
 /factory/.drain.lock
 
 .DS_Store
+/factory/.crew-probe-home/
+/factory/jobs/_policy-probe*/
