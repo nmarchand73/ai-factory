@@ -25,7 +25,7 @@ jobs:
         env:
           BROWSE_NO_SANDBOX: "1"   # the runner image restricts Chrome's sandbox
           FACTORY_CREW_TRANSPORT: mock
-        run: python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py
+        run: python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py
       - name: Kiro agent prompt parity
         run: factory/bin/kiro-agents generate --check
       - name: Crew policy deny/allow smoke

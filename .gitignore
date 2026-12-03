@@ -13,5 +13,6 @@ __pycache__/
 !/factory/crew.env.example
 !/factory/crew-e2e.env.example
 /factory/backups/
+/factory/.drain.lock
 
 .DS_Store
