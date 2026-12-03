@@ -29,7 +29,7 @@ Phase 1 e2e is green (`FACTORY_EXECUTOR=crew` default). Items below are post-Pha
 ## C — Phase 3 (when babysitting hurts)
 
 - [x] Cron drain of the factory queue — `factory/bin/drain` (`--plan` / `--once --create --kick`)
-- [x] Thin Conductor — **`job.json` remains sole authority** (no dual-write ledger); drain only calls `job` / `crew-golden`
+- [x] Thin Conductor — **`job.json` remains sole authority** (no dual-write ledger); drain only calls `job` / `crew-golden` / Claude hook
 - [x] No k8s — `factory/systemd/factory-drain.{service,timer}` examples
-- [ ] Optional: multi-job parallel kick under concurrency (today `--max` is sequential)
-- [ ] Optional: Claude-executor kick path (today crew-only; claude rows say use `/factory run`)
+- [x] Parallel kick — up to `min(--max, concurrency)`; `--max 0` uses config concurrency; `--sequential` to force one-at-a-time
+- [x] Claude-executor kick — `FACTORY_DRAIN_CLAUDE_CMD` with `{job}` (see `factory/bin/drain-claude-kick.example`)

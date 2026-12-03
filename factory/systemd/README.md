@@ -15,7 +15,9 @@ Manual:
 
 ```bash
 factory/bin/drain --plan
-factory/bin/drain --once --create --kick --max 1
+factory/bin/drain --once --create --kick --max 0   # parallel up to concurrency
 ```
+
+Claude-resolved jobs need `FACTORY_DRAIN_CLAUDE_CMD` (see `factory/bin/drain-claude-kick.example`).
 
 `job.json` remains the only job ledger — the timer just wakes `drain`.

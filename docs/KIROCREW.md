@@ -113,7 +113,8 @@ factory/bin/crew-backup restore <tgz> --dry-run
 factory/bin/crew-health                    # JSON; exit 0/1/2 = ok/warn/fail
 factory/bin/crew-health --notify           # optional Slack via SLACK_WEBHOOK_URL
 factory/bin/drain --plan                   # Conductor: queue → JSON (no second ledger)
-factory/bin/drain --once --create --kick   # cron pass: job create + crew-golden
+factory/bin/drain --once --create --kick --max 0   # create + parallel kicks (concurrency)
+# Claude jobs: export FACTORY_DRAIN_CLAUDE_CMD='… {job}'  (see drain-claude-kick.example)
 ```
 
 systemd timer examples: `factory/systemd/`.

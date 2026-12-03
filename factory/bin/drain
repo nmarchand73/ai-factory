@@ -2,15 +2,22 @@
 """Phase 3 queue drain / thin Conductor.
 
 Cron-safe entry that reads `job queue`, optionally creates jobs, and optionally
-kicks Crew golden for resume/new lines. **job.json remains the sole authority**
-— this script never maintains a second ledger.
+kicks stage runners. **job.json remains the sole authority** — this script
+never maintains a second ledger.
 
 Usage:
-  drain --plan [--target NAME]          # default: JSON plan only (no writes beyond job queue sync)
+  drain --plan [--target NAME]          # default: JSON plan only
   drain --once [--create] [--kick] [--max N] [--target NAME]
-  drain --once --create --kick          # create free-slot jobs, then crew-golden each crew job
+  drain --once --create --kick --max 0  # --max 0 → factory concurrency
 
-Exit codes: 0 ok · 1 usage/error · 2 preflight fail (health/gateway/kill) · 3 lock busy
+Kick paths:
+  crew   → factory/bin/crew-golden <job>
+  claude → $FACTORY_DRAIN_CLAUDE_CMD with {job} substituted (required for cron;
+           Claude Code Agent tool cannot run inside this process)
+
+Parallelism: kicks run concurrently up to min(--max, concurrency, candidates).
+
+Exit codes: 0 ok · 1 usage/error · 2 preflight fail · 3 lock busy
 """
 
 from __future__ import annotations
@@ -21,12 +28,14 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FACTORY = ROOT / "factory"
 BIN = FACTORY / "bin"
 LOCK_PATH = FACTORY / ".drain.lock"
+CONFIG_PATH = FACTORY / "config.json"
 JOB = BIN / "job"
 HEALTH = BIN / "crew-health"
 EXECUTOR = BIN / "executor"
@@ -40,6 +49,13 @@ def die(msg, code=1):
 
 def json_out(obj):
     print(json.dumps(obj, indent=2))
+
+
+def load_concurrency() -> int:
+    try:
+        return max(1, int(json.loads(CONFIG_PATH.read_text()).get("concurrency") or 1))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return 1
 
 
 class DrainLock:
@@ -118,9 +134,10 @@ def resolve_executor(job_id=None, target=None):
 
 def preflight(skip_health: bool):
     issues = []
+    ex = resolve_executor()
+    needs_gateway = ex.get("executor") == "crew" and ex.get("reason") != "kill_switch"
     if not skip_health:
         env = {**os.environ}
-        # Cron should fail hard on gateway/disk; warn-level stuck jobs are ok.
         proc = subprocess.run(
             [sys.executable, str(HEALTH), "--disk-warn-pct", "10", "--disk-fail-pct", "5"],
             capture_output=True, text=True, cwd=ROOT, env=env)
@@ -128,17 +145,32 @@ def preflight(skip_health: bool):
             report = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
         except json.JSONDecodeError:
             report = {}
-        if proc.returncode >= 2 or not (report.get("gateway") or {}).get("ok", True):
-            issues.append({"check": "crew-health", "level": report.get("level"), "failures": report.get("failures")})
-        elif proc.returncode == 1:
-            # warnings only — continue, surface in plan
-            pass
+        failures = list(report.get("failures") or [])
+        gateway_down = not (report.get("gateway") or {}).get("ok", True)
+        if gateway_down and not needs_gateway:
+            # Claude-only / kill-switch drain: gateway is irrelevant.
+            failures = [f for f in failures if not str(f).startswith("gateway")]
+            gateway_down = False
+        hard = proc.returncode >= 2 or gateway_down or any(
+            str(f).startswith("disk_fail") for f in failures
+        )
+        if hard:
+            issues.append({
+                "check": "crew-health",
+                "level": report.get("level"),
+                "failures": failures or report.get("failures"),
+            })
         health = report
     else:
         health = {"skipped": True}
 
-    ex = resolve_executor()
-    return {"ok": not issues, "issues": issues, "health": health, "executor_default": ex}
+    return {
+        "ok": not issues,
+        "issues": issues,
+        "health": health,
+        "executor_default": ex,
+        "needs_gateway": needs_gateway,
+    }
 
 
 def build_plan(rows: list[dict]) -> dict:
@@ -179,9 +211,8 @@ def create_jobs(actionable: list[dict], dry_run: bool) -> list[dict]:
             capture_output=True, text=True, cwd=ROOT)
         out = (proc.stdout or proc.stderr).strip()
         job_id = None
-        # job create prints the id; accept first token that looks like N-slug
         for token in out.replace("\n", " ").split():
-            if token[0].isdigit() and "-" in token:
+            if token and token[0].isdigit() and "-" in token:
                 job_id = token.rstrip(":")
                 break
         created.append({
@@ -198,32 +229,84 @@ def create_jobs(actionable: list[dict], dry_run: bool) -> list[dict]:
     return created
 
 
-def kick_jobs(actionable: list[dict], max_n: int, dry_run: bool) -> list[dict]:
-    kicked = []
-    n = 0
+def claude_kick_cmd(job_id: str) -> list[str] | None:
+    """Build argv for Claude kick. Template uses {job}; otherwise job is appended."""
+    raw = (os.environ.get("FACTORY_DRAIN_CLAUDE_CMD") or "").strip()
+    if not raw:
+        return None
+    if "{job}" in raw:
+        return ["bash", "-lc", raw.replace("{job}", job_id)]
+    return ["bash", "-lc", f"{raw} {job_id}"]
+
+
+def kick_one(job_id: str, executor: str, dry_run: bool) -> dict:
+    if executor == "crew":
+        cmd = [str(GOLDEN), job_id]
+        label = f"crew-golden {job_id}"
+    elif executor == "claude":
+        argv = claude_kick_cmd(job_id)
+        if not argv:
+            return {
+                "job": job_id, "ok": False, "skipped": True, "executor": "claude",
+                "reason": "set FACTORY_DRAIN_CLAUDE_CMD (e.g. 'my-claude-kick {job}')",
+            }
+        cmd = argv
+        label = " ".join(argv)
+    else:
+        return {
+            "job": job_id, "ok": False, "skipped": True, "executor": executor,
+            "reason": f"unknown executor {executor}",
+        }
+    if dry_run:
+        return {"job": job_id, "ok": True, "dry_run": True, "executor": executor, "cmd": label}
+    proc = subprocess.run(cmd, cwd=ROOT)
+    return {
+        "job": job_id,
+        "ok": proc.returncode == 0,
+        "exit": proc.returncode,
+        "executor": executor,
+        "cmd": label,
+    }
+
+
+def kick_jobs(actionable: list[dict], max_n: int, dry_run: bool, parallel: bool) -> list[dict]:
+    candidates = []
+    deferred = []
     for r in actionable:
-        if n >= max_n:
-            break
         if r["action"] not in {"resume", "new"}:
             continue
         job_id = r.get("job")
         if not job_id:
-            kicked.append({**r, "ok": False, "error": "no job id (create first)"})
+            deferred.append({**r, "ok": False, "error": "no job id (create first)"})
             continue
         ex = resolve_executor(job_id=job_id, target=r.get("target"))
-        if ex.get("executor") != "crew":
-            kicked.append({
-                "job": job_id, "ok": False, "skipped": True,
-                "reason": f"executor={ex.get('executor')} ({ex.get('reason')}); needs /factory run",
-            })
-            continue
-        if dry_run:
-            kicked.append({"job": job_id, "ok": True, "dry_run": True, "cmd": f"crew-golden {job_id}"})
-            n += 1
-            continue
-        proc = subprocess.run([str(GOLDEN), job_id], cwd=ROOT)
-        kicked.append({"job": job_id, "ok": proc.returncode == 0, "exit": proc.returncode})
-        n += 1
+        executor = ex.get("executor") or "unknown"
+        if ex.get("reason") == "kill_switch":
+            # kill forces claude — still kick via Claude hook if configured
+            executor = "claude"
+        candidates.append({"job": job_id, "executor": executor, "target": r.get("target")})
+        if len(candidates) >= max_n:
+            break
+
+    if not candidates:
+        return deferred
+
+    workers = 1 if not parallel or dry_run else min(max_n, load_concurrency(), len(candidates))
+    kicked = list(deferred)
+    if workers <= 1:
+        for c in candidates:
+            kicked.append(kick_one(c["job"], c["executor"], dry_run))
+        return kicked
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {
+            pool.submit(kick_one, c["job"], c["executor"], dry_run): c
+            for c in candidates
+        }
+        for fut in as_completed(futs):
+            kicked.append(fut.result())
+    # stable-ish order by job id for JSON readability
+    kicked.sort(key=lambda x: (x.get("job") or "", x.get("error") or ""))
     return kicked
 
 
@@ -234,14 +317,18 @@ def main():
     mode.add_argument("--once", action="store_true", help="one drain pass (create/kick as flagged)")
     p.add_argument("--target", help="limit to one target")
     p.add_argument("--create", action="store_true", help="with --once: job create for new lines")
-    p.add_argument("--kick", action="store_true", help="with --once: crew-golden for crew-resolved jobs")
-    p.add_argument("--max", type=int, default=1, help="max jobs to kick (default 1)")
+    p.add_argument("--kick", action="store_true", help="with --once: kick crew-golden / Claude hook")
+    p.add_argument("--max", type=int, default=1,
+                   help="max jobs to kick (default 1; 0 = config concurrency)")
+    p.add_argument("--sequential", action="store_true",
+                   help="force one kick at a time (default: parallel up to concurrency)")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--skip-health", action="store_true")
     p.add_argument("--no-lock", action="store_true", help="tests only")
     args = p.parse_args()
     if not args.once:
         args.plan = True
+    max_n = load_concurrency() if args.max == 0 else max(1, args.max)
 
     def run():
         pf = preflight(args.skip_health)
@@ -253,23 +340,26 @@ def main():
         result = {
             "ok": True,
             "mode": "once" if args.once else "plan",
-            "preflight": {"ok": pf["ok"], "issues": pf["issues"],
-                          "executor_default": pf["executor_default"],
-                          "health_level": (pf.get("health") or {}).get("level")},
+            "preflight": {
+                "ok": pf["ok"],
+                "issues": pf["issues"],
+                "executor_default": pf["executor_default"],
+                "needs_gateway": pf.get("needs_gateway"),
+                "health_level": (pf.get("health") or {}).get("level"),
+            },
             "plan": plan,
+            "kick_limit": max_n,
+            "parallel": not args.sequential,
         }
         if args.once and args.create:
             result["created"] = create_jobs(plan["actionable"], args.dry_run)
-            # refresh plan jobs after create
             if not args.dry_run and not os.environ.get("FACTORY_DRAIN_QUEUE_FIXTURE"):
                 rows = run_queue(args.target)
                 plan = build_plan(rows)
                 result["plan"] = plan
         if args.once and args.kick:
-            if (pf.get("executor_default") or {}).get("reason") == "kill_switch":
-                result["kicked"] = [{"ok": False, "skipped": True, "reason": "kill_switch"}]
-            else:
-                result["kicked"] = kick_jobs(plan["actionable"], args.max, args.dry_run)
+            result["kicked"] = kick_jobs(
+                plan["actionable"], max_n, args.dry_run, parallel=not args.sequential)
         json_out(result)
         if plan["error"]:
             sys.exit(1)

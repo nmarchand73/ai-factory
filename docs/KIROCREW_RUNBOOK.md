@@ -57,7 +57,8 @@ Resolve per job: `factory/bin/executor --job <id> --json`
 - Golden driver: `factory/bin/crew-golden <job-id>` (intake→…→merge)
 - Backup / restore: `crew-backup backup` / `crew-backup restore <tgz> [--crew-only] [--force]`
 - Health: `crew-health` exit `0` ok / `1` warn / `2` fail
-- Drain (Phase 3): `drain --plan` or `drain --once --create --kick --max 1` (flock; `job.json` only)
+- Drain (Phase 3): `drain --plan` or `drain --once --create --kick --max 0` (parallel; flock; `job.json` only)
+- Claude kick hook: `FACTORY_DRAIN_CLAUDE_CMD` (template `{job}`); example `factory/bin/drain-claude-kick.example`
 - systemd: see `factory/systemd/README.md`
 
 ## Cost

@@ -12,7 +12,10 @@ WorkingDirectory=/opt/ai-factory
 EnvironmentFile=-/opt/ai-factory/factory/crew.env
 Environment=FACTORY_CREW_TRANSPORT=http
 Environment=FACTORY_CREW_FORCE_HEADLESS=1
-ExecStart=/opt/ai-factory/factory/bin/drain --once --create --kick --max 1
+# --max 0 → factory/config.json concurrency; kicks run in parallel
+ExecStart=/opt/ai-factory/factory/bin/drain --once --create --kick --max 0
+# Optional Claude hook (when executor=claude / kill switch):
+# Environment=FACTORY_DRAIN_CLAUDE_CMD=/opt/ai-factory/factory/bin/drain-claude-kick.example {job}
 # Nice + IO so a long golden does not starve the host:
 Nice=10
 IOSchedulingClass=best-effort

@@ -63,16 +63,13 @@ class DrainPlan(unittest.TestCase):
     def test_lock_busy(self):
         lock = ROOT / "factory" / ".drain.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
-        # Hold lock in this process while child tries --plan
         import fcntl
         with open(lock, "a+", encoding="utf-8") as fd:
             fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             env = {
                 **os.environ,
-                "FACTORY_DRAIN_QUEUE_FIXTURE": "/dev/null",
                 "FACTORY_CREW_TRANSPORT": "mock",
             }
-            # empty fixture still ok for plan
             with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
                 f.write("")
                 env["FACTORY_DRAIN_QUEUE_FIXTURE"] = f.name
@@ -82,6 +79,72 @@ class DrainPlan(unittest.TestCase):
             self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
             fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
 
+    def test_parallel_kick_dry_run(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
+            f.write("resume\tsandbox\t10\t010-a\tbuild\tround 1\n")
+            f.write("resume\tsandbox\t11\t011-b\tspec\tround 1\n")
+            f.write("resume\tsandbox\t12\t012-c\tintake\tround 1\n")
+            path = f.name
+        env = {
+            **os.environ,
+            "FACTORY_DRAIN_QUEUE_FIXTURE": path,
+            "FACTORY_CREW_TRANSPORT": "mock",
+            "FACTORY_EXECUTOR": "crew",
+        }
+        r = subprocess.run(
+            [sys.executable, str(DRAIN), "--once", "--kick", "--max", "0", "--dry-run",
+             "--skip-health", "--no-lock"],
+            capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(r.stdout)
+        self.assertTrue(data["parallel"])
+        self.assertGreaterEqual(data["kick_limit"], 1)
+        self.assertEqual(len(data["kicked"]), 3)
+        self.assertTrue(all(k.get("dry_run") for k in data["kicked"]))
+
+    def test_claude_kick_hook_dry_run(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
+            f.write("resume\tsandbox\t10\t010-a\tbuild\tround 1\n")
+            path = f.name
+        env = {
+            **os.environ,
+            "FACTORY_DRAIN_QUEUE_FIXTURE": path,
+            "FACTORY_CREW_TRANSPORT": "mock",
+            "FACTORY_EXECUTOR": "claude",
+            "FACTORY_DRAIN_CLAUDE_CMD": "echo claude-kick {job}",
+        }
+        r = subprocess.run(
+            [sys.executable, str(DRAIN), "--once", "--kick", "--dry-run",
+             "--skip-health", "--no-lock", "--sequential"],
+            capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(r.stdout)
+        k = data["kicked"][0]
+        self.assertTrue(k["dry_run"])
+        self.assertEqual(k["executor"], "claude")
+        self.assertIn("010-a", k["cmd"])
+
+    def test_claude_kick_without_hook_skips(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
+            f.write("resume\tsandbox\t10\t010-a\tbuild\tround 1\n")
+            path = f.name
+        env = {
+            **os.environ,
+            "FACTORY_DRAIN_QUEUE_FIXTURE": path,
+            "FACTORY_CREW_TRANSPORT": "mock",
+            "FACTORY_EXECUTOR": "claude",
+        }
+        env.pop("FACTORY_DRAIN_CLAUDE_CMD", None)
+        r = subprocess.run(
+            [sys.executable, str(DRAIN), "--once", "--kick", "--dry-run",
+             "--skip-health", "--no-lock", "--sequential"],
+            capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        k = json.loads(r.stdout)["kicked"][0]
+        self.assertTrue(k.get("skipped"))
+        self.assertIn("FACTORY_DRAIN_CLAUDE_CMD", k.get("reason", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
+
