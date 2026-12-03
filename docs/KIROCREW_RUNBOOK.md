@@ -24,6 +24,8 @@ Onboarding import (Claude Code / Codex / Gemini): **Ignorer l’import** for thi
 | Job stage, PR, factory cost, evolve | `factory/dashboard.html` |
 | Live agent turns, tools, approvals | Crew dashboard (`localhost:5477`) |
 | CLI health | `kirocrew status` / `factory/bin/crew-session doctor` |
+| Admin alerts | `factory/bin/crew-health` (optional `--notify` + `SLACK_WEBHOOK_URL`) |
+| Backup | `factory/bin/crew-backup backup` → `factory/backups/` |
 
 No custom HTML page in Phase 1.
 
@@ -50,8 +52,11 @@ Resolve per job: `factory/bin/executor --job <id> --json`
 - Per-target: `targets.<name>.executor` in `config.json`
 - Cost cap: `FACTORY_CREW_COST_CAP_USD` — `crew-session` refuses new starts at/over cap
 - Pins: `factory/pins.json` (checked by `crew-session doctor`)
+- Tool policy: `factory/crew-policy.json` → `kiro-agents generate`; check with `crew-policy-smoke`
 - Local env template: copy `factory/crew.env.example` → `factory/crew.env` (gitignored)
 - Golden driver: `factory/bin/crew-golden <job-id>` (intake→…→merge)
+- Backup / restore: `crew-backup backup` / `crew-backup restore <tgz> [--crew-only] [--force]`
+- Health: `crew-health` exit `0` ok / `1` warn / `2` fail
 
 ## Cost
 

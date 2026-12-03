@@ -19,6 +19,7 @@
     "role": "intake",
     "source": ".claude/agents/intake.md",
     "protected": false,
-    "prompt_sha256": "6e67d70ffc4ad5fc5978f7c57bf5b21a4ce03ff5cb1ae84ed5f13654a630a419"
+    "prompt_sha256": "6e67d70ffc4ad5fc5978f7c57bf5b21a4ce03ff5cb1ae84ed5f13654a630a419",
+    "policy": "factory/crew-policy.json"
   }
 }

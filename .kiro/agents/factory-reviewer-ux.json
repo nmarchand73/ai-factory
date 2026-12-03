@@ -21,6 +21,7 @@
     "role": "reviewer-ux",
     "source": ".claude/agents/reviewer-ux.md",
     "protected": false,
-    "prompt_sha256": "e42a315cc6074ca33c6e81fa3b4a183e020625dc1c07292dcd9a1019d5a01969"
+    "prompt_sha256": "e42a315cc6074ca33c6e81fa3b4a183e020625dc1c07292dcd9a1019d5a01969",
+    "policy": "factory/crew-policy.json"
   }
 }

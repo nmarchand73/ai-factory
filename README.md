@@ -156,8 +156,11 @@ cases, but not months of production use.
 | `/factory retro` · `evolve` | improvement plan, approved change by change; roll back a skill version |
 | `factory/bin/target archive <name>` | stop building a project and hide it on the dashboard |
 | `factory/bin/job summary` | jobs and their cost per project, step and agent |
-| `factory/bin/crew-session doctor` · `run` | Crew health and one-shot stage agent (start+wait+stamp) |
+| `factory/bin/crew-session doctor` · `run` | Crew gateway check and one-shot stage agent (start+wait+stamp) |
 | `factory/bin/crew-golden <job-id>` | sandbox golden path under Crew through gate → merge |
+| `factory/bin/crew-health` · `--notify` | gateway / stuck jobs / disk / cost-cap alerts (optional Slack) |
+| `factory/bin/crew-backup` | backup / restore `jobs`, `evolution`, Crew home (caches excluded) |
+| `factory/bin/crew-policy-smoke` | deny/allow checks for `factory/crew-policy.json` |
 
 Factory dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/dashboard.html>.  
 Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
@@ -180,8 +183,9 @@ Optional executor: `FACTORY_EXECUTOR=crew|claude` (default **crew** after golden
 session `turn_stats.cost_usd` when present — see [KIROCREW.md](docs/KIROCREW.md). Do not invent costs.
 
 ```bash
-python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py
+python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py
 factory/bin/kiro-agents generate --check
+factory/bin/crew-policy-smoke
 ```
 
 ## Layout

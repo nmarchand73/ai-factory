@@ -21,6 +21,7 @@
     "role": "reviewer-code",
     "source": ".claude/agents/reviewer-code.md",
     "protected": false,
-    "prompt_sha256": "83ad646522fb422785a14daa7470303a9375a83b3f8534b843d04569337980eb"
+    "prompt_sha256": "83ad646522fb422785a14daa7470303a9375a83b3f8534b843d04569337980eb",
+    "policy": "factory/crew-policy.json"
   }
 }

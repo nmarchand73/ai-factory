@@ -12,5 +12,6 @@ __pycache__/
 /factory/*.env
 !/factory/crew.env.example
 !/factory/crew-e2e.env.example
+/factory/backups/
 
 .DS_Store

@@ -54,7 +54,7 @@ Golden jobs must not hang on interactive tool approvals:
 
 - Gateway: `--approval reads` for read-only smokes; for full write/`gh` golden jobs use a dedicated non-default `KIROCREW_HOME` and `--approval yolo` **only** on that home (Crew requires non-default home for yolo), or approve via the dashboard.
 - Factory: default is `FACTORY_EXECUTOR=crew` after the golden job; use `claude` to force the Agent-tool path.
-- Sandbox stays on (Crew default); Phase 2 tightens per-agent `allowedTools`.
+- Sandbox stays on (Crew default). Phase 2 policy: `factory/crew-policy.json` overlays `allowedTools` at `kiro-agents generate` time; verify with `factory/bin/crew-policy-smoke`.
 
 ## Cost
 
@@ -100,9 +100,19 @@ Same cases and output rules. Process/transcript criteria may be skipped or weake
 factory/bin/kiro-agents map
 factory/bin/kiro-agents generate
 factory/bin/kiro-agents generate --check   # CI
+factory/bin/crew-policy-smoke              # deny/allow vs .kiro/agents
 ```
 
-`evolve apply` / `evolve rollback` on `agent:*` regenerates `.kiro/agents`. Protected: `eval-judge`, `retrospective`.
+`evolve apply` / `evolve rollback` on `agent:*` regenerates `.kiro/agents` (policy re-applied). Protected: `eval-judge`, `retrospective`.
+
+### Ops
+
+```bash
+factory/bin/crew-backup backup             # → factory/backups/*.tgz (gitignored)
+factory/bin/crew-backup restore <tgz> --dry-run
+factory/bin/crew-health                    # JSON; exit 0/1/2 = ok/warn/fail
+factory/bin/crew-health --notify           # optional Slack via SLACK_WEBHOOK_URL
+```
 
 ## Related
 
@@ -110,6 +120,7 @@ factory/bin/kiro-agents generate --check   # CI
 - [E2E gates](KIROCREW_E2E.md)
 - [Later backlog](KIROCREW_LATER.md)
 - Env example: `factory/crew-e2e.env.example`
+- Policy: `factory/crew-policy.json`
 
 ## Live spike proof (continued build)
 

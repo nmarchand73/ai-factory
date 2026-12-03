@@ -21,6 +21,7 @@
     "role": "reviewer-ui",
     "source": ".claude/agents/reviewer-ui.md",
     "protected": false,
-    "prompt_sha256": "1c959c3ff549c1b95a63d3bddf94afd5e747af17e3df4321be4137083762cf5e"
+    "prompt_sha256": "1c959c3ff549c1b95a63d3bddf94afd5e747af17e3df4321be4137083762cf5e",
+    "policy": "factory/crew-policy.json"
   }
 }

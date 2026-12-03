@@ -21,6 +21,7 @@
     "role": "approver",
     "source": ".claude/agents/approver.md",
     "protected": false,
-    "prompt_sha256": "f63cdf50ad31234ab0f7be1c6c2a14ec7651262f49b0595d11e8a91c64a5dc41"
+    "prompt_sha256": "f63cdf50ad31234ab0f7be1c6c2a14ec7651262f49b0595d11e8a91c64a5dc41",
+    "policy": "factory/crew-policy.json"
   }
 }

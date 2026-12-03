@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Backup / restore factory + KiroCrew state (not the large model caches).
+
+Usage:
+  crew-backup backup [--out DIR] [--full]
+  crew-backup restore <archive.tgz> [--dry-run]
+
+Default backup includes:
+  - factory/jobs/ (runtime; may be empty in git clones)
+  - factory/evolution/ (committed history — still useful as a snapshot)
+  - factory/config.json, pins.json, crew-policy.json
+  - $KIROCREW_HOME minus bulky caches (models, engines, browser-harness, apps, app-sources)
+
+--full also packs the excluded Crew cache dirs (can be multi‑GB).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FACTORY = ROOT / "factory"
+DEFAULT_HOME = Path.home() / ".kiro" / "crew-ai-factory"
+EXCLUDE = {"models", "engines", "browser-harness", "apps", "app-sources"}
+
+
+def die(msg, code=1):
+    print(f"crew-backup: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def crew_home():
+    return Path(os.environ.get("KIROCREW_HOME", DEFAULT_HOME))
+
+
+def stamp():
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def cmd_backup(out_dir: Path, full: bool):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    archive = out_dir / f"factory-crew-backup-{stamp()}.tgz"
+    home = crew_home()
+    with tempfile.TemporaryDirectory(prefix="crew-backup-") as tmp:
+        staging = Path(tmp)
+        # Factory slices
+        for rel in ("jobs", "evolution"):
+            src = FACTORY / rel
+            if src.exists():
+                shutil.copytree(src, staging / "factory" / rel, dirs_exist_ok=True)
+        for name in ("config.json", "pins.json", "crew-policy.json", "crew.env.example"):
+            src = FACTORY / name
+            if src.exists():
+                (staging / "factory").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, staging / "factory" / name)
+        # Crew home
+        if home.exists():
+            dest = staging / "kirocrew_home"
+            dest.mkdir(parents=True)
+            for child in home.iterdir():
+                if not full and child.name in EXCLUDE:
+                    continue
+                target = dest / child.name
+                if child.is_dir():
+                    shutil.copytree(child, target, dirs_exist_ok=True, symlinks=True)
+                else:
+                    shutil.copy2(child, target)
+            (dest / "BACKUP_NOTE.txt").write_text(
+                f"KIROCREW_HOME snapshot from {home}\nfull={full}\nexcluded={sorted(EXCLUDE) if not full else []}\n"
+            )
+        else:
+            print(f"crew-backup: warning: KIROCREW_HOME missing ({home})", file=sys.stderr)
+        (staging / "MANIFEST.txt").write_text(
+            f"root={ROOT}\nkirocrew_home={home}\nfull={full}\ncreated={stamp()}\n"
+        )
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in staging.iterdir():
+                tar.add(path, arcname=path.name)
+    size = archive.stat().st_size
+    print(json_out({"archive": str(archive), "bytes": size, "full": full}))
+
+
+def json_out(obj):
+    return json.dumps(obj, indent=2)
+
+
+def cmd_restore(archive: Path, dry_run: bool, crew_only: bool, force: bool):
+    if not archive.exists():
+        die(f"missing {archive}")
+    with tempfile.TemporaryDirectory(prefix="crew-restore-") as tmp:
+        staging = Path(tmp)
+        with tarfile.open(archive, "r:gz") as tar:
+            tar.extractall(staging)
+        manifest = staging / "MANIFEST.txt"
+        if manifest.exists():
+            print(manifest.read_text())
+        factory_src = staging / "factory"
+        home_src = staging / "kirocrew_home"
+        plan = []
+        if factory_src.exists() and not crew_only:
+            for child in factory_src.iterdir():
+                plan.append(("factory", child.name, FACTORY / child.name))
+        if home_src.exists():
+            home = crew_home()
+            for child in home_src.iterdir():
+                if child.name == "BACKUP_NOTE.txt":
+                    continue
+                plan.append(("kirocrew_home", child.name, home / child.name))
+        overwrites = [dest for _, _, dest in plan if dest.exists()]
+        if overwrites and not dry_run and not force:
+            die(f"{len(overwrites)} path(s) exist; pass --force to overwrite")
+        for kind, name, dest in plan:
+            print(f"{'DRY ' if dry_run else ''}restore {kind}/{name} → {dest}")
+            if dry_run:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src = (factory_src if kind == "factory" else home_src) / name
+            if dest.exists():
+                if dest.is_dir():
+                    shutil.rmtree(dest)
+                else:
+                    dest.unlink()
+            if src.is_dir():
+                shutil.copytree(src, dest, symlinks=True)
+            else:
+                shutil.copy2(src, dest)
+        if dry_run:
+            print(json_out({"dry_run": True, "items": len(plan), "crew_only": crew_only}))
+        else:
+            print(json_out({
+                "restored": len(plan),
+                "crew_only": crew_only,
+                "kirocrew_home": str(crew_home()),
+            }))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("backup")
+    default_out = Path(os.environ["FACTORY_BACKUP_DIR"]) if os.environ.get("FACTORY_BACKUP_DIR") else ROOT / "factory" / "backups"
+    b.add_argument("--out", type=Path, default=default_out)
+    b.add_argument("--full", action="store_true")
+    r = sub.add_parser("restore")
+    r.add_argument("archive", type=Path)
+    r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--crew-only", action="store_true", help="restore KIROCREW_HOME slice only")
+    r.add_argument("--force", action="store_true", help="overwrite existing paths")
+    args = p.parse_args()
+    if args.cmd == "backup":
+        cmd_backup(args.out, args.full)
+    elif args.cmd == "restore":
+        cmd_restore(args.archive, args.dry_run, args.crew_only, args.force)
+    else:
+        die(f"unknown {args.cmd}")
+
+
+if __name__ == "__main__":
+    main()

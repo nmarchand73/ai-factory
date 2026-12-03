@@ -14,13 +14,13 @@
     "fs_read",
     "grep",
     "glob",
-    "execute_bash",
     "fs_write"
   ],
   "factory": {
     "role": "retrospective",
     "source": ".claude/agents/retrospective.md",
     "protected": true,
-    "prompt_sha256": "88188197fa2cde5b4567bab6a892a4fce4d39eb0702677f1063d666125e27c91"
+    "prompt_sha256": "88188197fa2cde5b4567bab6a892a4fce4d39eb0702677f1063d666125e27c91",
+    "policy": "factory/crew-policy.json"
   }
 }

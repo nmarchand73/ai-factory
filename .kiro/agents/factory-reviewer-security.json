@@ -21,6 +21,7 @@
     "role": "reviewer-security",
     "source": ".claude/agents/reviewer-security.md",
     "protected": false,
-    "prompt_sha256": "bdd29102af7d3a5c4ad4ac09037bb6ad4ccd92d8fa799c99a5fbbe64fc9aede7"
+    "prompt_sha256": "bdd29102af7d3a5c4ad4ac09037bb6ad4ccd92d8fa799c99a5fbbe64fc9aede7",
+    "policy": "factory/crew-policy.json"
   }
 }

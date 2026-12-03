@@ -14,13 +14,13 @@
     "fs_read",
     "grep",
     "glob",
-    "execute_bash",
     "fs_write"
   ],
   "factory": {
     "role": "eval-judge",
     "source": ".claude/agents/eval-judge.md",
     "protected": true,
-    "prompt_sha256": "51434416523e8fceb91f94f738710317c46c60b609a4ba0c81999c972d277427"
+    "prompt_sha256": "51434416523e8fceb91f94f738710317c46c60b609a4ba0c81999c972d277427",
+    "policy": "factory/crew-policy.json"
   }
 }

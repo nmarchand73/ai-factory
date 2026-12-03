@@ -21,6 +21,7 @@
     "role": "builder",
     "source": ".claude/agents/builder.md",
     "protected": false,
-    "prompt_sha256": "c96f0ae52b9f86b272279c648c765da679cfff57282db3fa89beffe2da3d7543"
+    "prompt_sha256": "c96f0ae52b9f86b272279c648c765da679cfff57282db3fa89beffe2da3d7543",
+    "policy": "factory/crew-policy.json"
   }
 }

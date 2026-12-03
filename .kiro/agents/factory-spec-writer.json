@@ -14,13 +14,13 @@
     "fs_read",
     "grep",
     "glob",
-    "execute_bash",
     "fs_write"
   ],
   "factory": {
     "role": "spec-writer",
     "source": ".claude/agents/spec-writer.md",
     "protected": false,
-    "prompt_sha256": "b6730709f2729d40eb08336a5d90c23ac21a08b19e92a5d3b1a88b87c9a67e1f"
+    "prompt_sha256": "b6730709f2729d40eb08336a5d90c23ac21a08b19e92a5d3b1a88b87c9a67e1f",
+    "policy": "factory/crew-policy.json"
   }
 }

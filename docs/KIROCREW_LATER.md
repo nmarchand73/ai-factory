@@ -6,25 +6,25 @@ Phase 1 e2e is green (`FACTORY_EXECUTOR=crew` default). Items below are post-Pha
 
 - [x] Version pins — `factory/pins.json` (kirocrew 0.16.0, claude-agent-acp 0.114.0); `crew-session doctor` checks
 - [x] Secrets / `.env` — `factory/crew.env.example` (gitignored `factory/crew.env`)
-- [ ] Backup / restore of Crew home vs factory `jobs/` / `evolution/`
+- [x] Backup / restore of Crew home vs factory `jobs/` / `evolution/` — `factory/bin/crew-backup`
 - [x] Kill switch and canary — `factory/bin/executor` + `FACTORY_EXECUTOR_KILL` / `FACTORY_EXECUTOR_CANARY` / `targets.*.executor`
 - [x] Cost caps — `FACTORY_CREW_COST_CAP_USD` / `crew.cost_cap_usd` (start refuses at/over cap)
 - [x] Runbook + CI glue — mock doctor + executor smoke + agent parity in CI
 - [x] Owners — `crew.owners` in `config.json` (fill real names when known)
-- [ ] Alerting when cost_cap / gateway issues fire (see A2)
+- [x] Alerting when cost_cap / gateway issues fire — `factory/bin/crew-health` (+ optional `--notify` → `SLACK_WEBHOOK_URL`)
 
 ## A2 — Admin alerts
 
-- Gateway down / unreachable
-- Stuck job (stage older than N without session progress)
-- Disk pressure on `KIROCREW_HOME` and `factory/jobs`
-- Optional Slack `needs-human` notifications
+- [x] Gateway down / unreachable (`crew-health` → `crew-session doctor`)
+- [x] Stuck job (stage older than N without session progress)
+- [x] Disk pressure on `KIROCREW_HOME` and `factory/jobs`
+- [x] Optional Slack notify via `--notify` + `SLACK_WEBHOOK_URL` (needs-human / warn / fail)
 
 ## B — Phase 2 (Crew policy)
 
-- Per-agent `allowedTools` / sandbox in `.kiro/agents`
-- Deny / allow smoke tests committed next to agents
-- Policy config in git (no dashboard-only edits)
+- [x] Per-agent `allowedTools` overlays via `factory/crew-policy.json` + `kiro-agents generate`
+- [x] Deny / allow smoke — `factory/bin/crew-policy-smoke`
+- [x] Policy config in git (no dashboard-only edits)
 
 ## C — Phase 3 (when babysitting hurts)
 

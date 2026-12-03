@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Admin health checks for factory × KiroCrew.
+
+Usage:
+  crew-health                 # print JSON report; exit 0 ok, 1 warn, 2 fail
+  crew-health --notify        # also POST to SLACK_WEBHOOK_URL when fail/warn
+
+Checks:
+  - gateway reachable (crew-session doctor / kirocrew status)
+  - stuck jobs (same hour limits as metrics: needs-human 24h, needs-info 72h, active 4h)
+  - disk free % under KIROCREW_HOME and factory/jobs
+  - jobs over cost_cap_usd when configured
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FACTORY = ROOT / "factory"
+JOBS = FACTORY / "jobs"
+CONFIG = json.loads((FACTORY / "config.json").read_text())
+DEFAULT_HOME = Path.home() / ".kiro" / "crew-ai-factory"
+TERMINAL = {"merged", "rejected"}
+WAITING = {"needs-info", "needs-human"}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def parse_ts(ts):
+    if not ts:
+        return None
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def disk_report(path: Path):
+    path.mkdir(parents=True, exist_ok=True)
+    usage = shutil.disk_usage(path)
+    free_pct = 100.0 * usage.free / usage.total if usage.total else 0.0
+    return {
+        "path": str(path),
+        "total_gb": round(usage.total / (1024 ** 3), 2),
+        "free_gb": round(usage.free / (1024 ** 3), 2),
+        "free_pct": round(free_pct, 1),
+    }
+
+
+def gateway_ok():
+    env = {**os.environ, "FACTORY_CREW_TRANSPORT": os.environ.get("FACTORY_CREW_TRANSPORT", "http")}
+    # Prefer doctor; under mock CI treat as ok.
+    if env.get("FACTORY_CREW_TRANSPORT") == "mock":
+        return {"ok": True, "detail": "mock"}
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(FACTORY / "bin" / "crew-session"), "doctor"],
+            capture_output=True, text=True, timeout=30, env=env, cwd=ROOT)
+        data = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
+        return {"ok": proc.returncode == 0 and bool(data.get("ok")), "detail": data, "stderr": proc.stderr[-400:]}
+    except Exception as e:
+        return {"ok": False, "detail": str(e)}
+
+
+def stuck_jobs():
+    stuck_cfg = ((CONFIG.get("metrics") or {}).get("stuck_hours")
+                 or {"needs-human": 24, "needs-info": 72, "active": 4})
+    # metrics defaults live in metrics script; mirror here if absent from config
+    if "metrics" not in CONFIG:
+        stuck_cfg = {"needs-human": 24, "needs-info": 72, "active": 4}
+    out = []
+    if not JOBS.exists():
+        return out
+    for path in JOBS.glob("*/job.json"):
+        try:
+            job = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        stage = job.get("stage")
+        if stage in TERMINAL:
+            continue
+        hist = job.get("history") or []
+        ts = hist[-1]["ts"] if hist else job.get("started")
+        started = parse_ts(ts)
+        if not started:
+            continue
+        age_h = (now() - started).total_seconds() / 3600.0
+        if stage in WAITING:
+            limit = stuck_cfg.get(stage, stuck_cfg.get("active", 4))
+        else:
+            limit = stuck_cfg.get("active", 4)
+        if age_h >= limit:
+            out.append({
+                "job": job.get("id"),
+                "target": job.get("target"),
+                "stage": stage,
+                "hours": round(age_h, 1),
+                "limit_hours": limit,
+                "pr_url": job.get("pr_url"),
+                "issue_url": job.get("issue_url"),
+            })
+    return sorted(out, key=lambda x: -x["hours"])
+
+
+def cost_cap_breaches():
+    crew = CONFIG.get("crew") or {}
+    cap = os.environ.get("FACTORY_CREW_COST_CAP_USD") or crew.get("cost_cap_usd")
+    if cap in (None, ""):
+        return []
+    try:
+        cap_f = float(cap)
+    except (TypeError, ValueError):
+        return []
+    hits = []
+    if not JOBS.exists():
+        return hits
+    for path in JOBS.glob("*/job.json"):
+        try:
+            job = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if job.get("stage") in TERMINAL:
+            continue
+        spent = float(job.get("cost_usd") or 0)
+        if not spent:
+            spent = sum(float(s.get("cost_usd") or 0) for s in (job.get("crew_sessions") or []))
+        if spent >= cap_f or job.get("cost_cap_exceeded"):
+            hits.append({"job": job.get("id"), "spent": spent, "cap": cap_f})
+    return hits
+
+
+def notify_slack(text):
+    url = os.environ.get("SLACK_WEBHOOK_URL")
+    if not url:
+        print("crew-health: SLACK_WEBHOOK_URL unset; skip notify", file=sys.stderr)
+        return False
+    body = json.dumps({"text": text}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return 200 <= resp.status < 300
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    p.add_argument("--notify", action="store_true")
+    p.add_argument("--disk-warn-pct", type=float, default=15.0)
+    p.add_argument("--disk-fail-pct", type=float, default=5.0)
+    args = p.parse_args()
+
+    home = Path(os.environ.get("KIROCREW_HOME", DEFAULT_HOME))
+    gw = gateway_ok()
+    stuck = stuck_jobs()
+    caps = cost_cap_breaches()
+    disks = {
+        "kirocrew_home": disk_report(home),
+        "factory_jobs": disk_report(JOBS),
+    }
+
+    warnings = []
+    failures = []
+    if not gw.get("ok"):
+        failures.append("gateway_unreachable")
+    if stuck:
+        warnings.append(f"stuck_jobs:{len(stuck)}")
+    if caps:
+        warnings.append(f"cost_cap:{len(caps)}")
+    for name, d in disks.items():
+        if d["free_pct"] <= args.disk_fail_pct:
+            failures.append(f"disk_fail:{name}")
+        elif d["free_pct"] <= args.disk_warn_pct:
+            warnings.append(f"disk_warn:{name}")
+
+    level = "ok"
+    code = 0
+    if warnings:
+        level = "warn"
+        code = 1
+    if failures:
+        level = "fail"
+        code = 2
+
+    report = {
+        "level": level,
+        "gateway": {"ok": gw.get("ok"), "summary": "ok" if gw.get("ok") else "down"},
+        "stuck_jobs": stuck,
+        "cost_cap_breaches": caps,
+        "disk": disks,
+        "warnings": warnings,
+        "failures": failures,
+        "owners": (CONFIG.get("crew") or {}).get("owners"),
+    }
+    print(json.dumps(report, indent=2))
+
+    if args.notify and code > 0:
+        lines = [f"factory crew-health: *{level}*"]
+        if failures:
+            lines.append("failures: " + ", ".join(failures))
+        if warnings:
+            lines.append("warnings: " + ", ".join(warnings))
+        for s in stuck[:5]:
+            lines.append(f"stuck {s['job']} {s['stage']} {s['hours']}h")
+        notify_slack("\n".join(lines))
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()
