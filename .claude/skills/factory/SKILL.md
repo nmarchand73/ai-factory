@@ -96,13 +96,18 @@ context). The cost is the size of the context times the number of turns, so spen
 
 ## Spawning agents
 
-`FACTORY_EXECUTOR` selects where stage agents run (default `crew` after golden
-`005-add-a-clamp-min`; set `claude` to use the Agent tool):
+Resolve the executor **per job** before spawning (kill switch / canary / per-target):
+
+`factory/bin/executor --job <id> --json` → use the `executor` field (`crew` or `claude`).
 
 | Value | How to spawn |
 |---|---|
 | `crew` (default) | `factory/bin/crew-session run` with Kiro agent `factory-<name>` (start+wait+stamp) |
 | `claude` | Agent tool, background, `subagent_type` = agent name |
+
+Kill switch: `FACTORY_EXECUTOR_KILL=1` (or `crew.kill` in config) forces `claude`. Canary:
+`FACTORY_EXECUTOR_CANARY=0..100` sends that % of jobs to crew. Per-target pin:
+`targets.<name>.executor` in `config.json`.
 
 Never embed raw Crew RPC in this skill: **`factory/bin/crew-session` is the sole Crew API**. Agent prompts for Crew live in `.kiro/agents/factory-*.json` (generated from `.claude/agents/*.md`; refreshed by `evolve apply` / `kiro-agents generate`).
 

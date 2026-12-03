@@ -145,6 +145,29 @@ class CrewSessionMock(unittest.TestCase):
         self.assertIsNone(out["stamp"])
         self.assertEqual(out["wait"]["state"], "idle")
 
+    def test_cost_cap_blocks_start(self):
+        real_jobs = ROOT / "factory" / "jobs"
+        job_dir = real_jobs / "test-crew-cap"
+        job_dir.mkdir(exist_ok=True)
+        job_path = job_dir / "job.json"
+        job_path.write_text(json.dumps({
+            "id": "test-crew-cap",
+            "stage": "intake",
+            "crew_sessions": [{"session_id": "mock-x", "agent_id": "factory-intake", "cost_usd": 1.5}],
+        }))
+        self.env["FACTORY_CREW_COST_CAP_USD"] = "1.0"
+        try:
+            r = self.run_crew(
+                "start", "--agent", "factory-intake", "--job", "test-crew-cap",
+                "--prompt", "Job folder: /tmp/test-crew-cap/. Decide ACCEPT.")
+            self.assertEqual(r.returncode, 6, r.stderr + r.stdout)
+            self.assertIn("cost cap", r.stderr.lower())
+        finally:
+            self.env.pop("FACTORY_CREW_COST_CAP_USD", None)
+            for p in job_dir.iterdir():
+                p.unlink()
+            job_dir.rmdir()
+
 
 if __name__ == "__main__":
     unittest.main()

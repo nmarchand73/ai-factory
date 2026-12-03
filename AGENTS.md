@@ -10,7 +10,7 @@ This repo holds the factory, not the projects' code: projects are declared in `f
 - `factory/bin/crew-session` is the **sole Crew API** (start/wait/status/doctor/stamp). The skill never
   embeds raw Crew RPC. Agent prompts for Crew live in `.kiro/agents/factory-*.json`; regenerate with
   `factory/bin/kiro-agents generate`. Only `evolve apply` (and that generator) write those JSON files.
-- `FACTORY_EXECUTOR=crew|claude` (default `crew` after golden e2e). Set `claude` to force the Agent-tool path; see `docs/KIROCREW.md`.
+- Resolve executor with `factory/bin/executor --job <id>` (default `crew`). Kill: `FACTORY_EXECUTOR_KILL=1`. Canary / per-target: see `docs/KIROCREW.md`.
 - Every `gh` call in the code names its repo (`--repo`); don't add any that depends on the working directory.
 - Never edit `targets/*/repo` or `workspaces/` by hand: only the scripts touch them.
 - A target's checks live in `targets/<name>/checks.sh` (non-interactive, never rewrites files).

@@ -41,8 +41,16 @@ factory/bin/crew-dry-run
 
 ## Executor flag
 
-- Default: `FACTORY_EXECUTOR=crew` (skill uses `crew-session run`; gateway must be up)
-- Override: `FACTORY_EXECUTOR=claude` (Claude Code Agent tool)
+Resolve per job: `factory/bin/executor --job <id> --json`
+
+- Default: `crew` (skill uses `crew-session run`; gateway must be up)
+- Override: `FACTORY_EXECUTOR=claude|crew`
+- Kill switch: `FACTORY_EXECUTOR_KILL=1` → always Claude Agent tool
+- Canary: `FACTORY_EXECUTOR_CANARY=0..100` → that % of jobs use crew (stable hash of job id)
+- Per-target: `targets.<name>.executor` in `config.json`
+- Cost cap: `FACTORY_CREW_COST_CAP_USD` — `crew-session` refuses new starts at/over cap
+- Pins: `factory/pins.json` (checked by `crew-session doctor`)
+- Local env template: copy `factory/crew.env.example` → `factory/crew.env` (gitignored)
 - Golden driver: `factory/bin/crew-golden <job-id>` (intake→…→merge)
 
 ## Cost

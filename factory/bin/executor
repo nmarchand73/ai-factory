@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Resolve FACTORY_EXECUTOR with kill switch, per-target override, and canary.
+
+Usage:
+  executor                         # resolve for a generic job (no target)
+  executor --target <name>         # apply targets.<name>.executor if set
+  executor --job <job-id>          # stable canary bucket from job id; reads target from job.json
+  executor --json                  # machine-readable
+
+Priority (highest first):
+  1. FACTORY_EXECUTOR_KILL=1|true|yes  → always claude (emergency)
+  2. FACTORY_EXECUTOR=claude|crew       → explicit force (skips canary)
+  3. targets.<name>.executor            → per-target pin in config.json
+  4. FACTORY_EXECUTOR_CANARY=0..100     → that % of jobs (hash of job id) get crew; rest claude
+  5. default                           → crew
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FACTORY = ROOT / "factory"
+CONFIG_PATH = FACTORY / "config.json"
+JOBS = FACTORY / "jobs"
+
+
+def die(msg, code=1):
+    print(f"executor: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def truthy(val):
+    return str(val or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def load_config():
+    return json.loads(CONFIG_PATH.read_text())
+
+
+def job_record(job_id):
+    path = JOBS / job_id / "job.json"
+    if not path.exists():
+        return None
+    return json.loads(path.read_text())
+
+
+def canary_bucket(job_id: str) -> int:
+    """Stable 0..99 bucket for a job id."""
+    digest = hashlib.sha256(job_id.encode()).hexdigest()
+    return int(digest[:8], 16) % 100
+
+
+def resolve(job_id=None, target=None):
+    cfg = load_config()
+    crew_cfg = cfg.get("crew") or {}
+    reasons = []
+
+    if truthy(os.environ.get("FACTORY_EXECUTOR_KILL")) or truthy(crew_cfg.get("kill")):
+        return {
+            "executor": "claude",
+            "reason": "kill_switch",
+            "job": job_id,
+            "target": target,
+            "canary_bucket": canary_bucket(job_id) if job_id else None,
+        }
+
+    explicit = (os.environ.get("FACTORY_EXECUTOR") or "").strip().lower()
+    if explicit in {"claude", "crew"}:
+        return {
+            "executor": explicit,
+            "reason": "env_FACTORY_EXECUTOR",
+            "job": job_id,
+            "target": target,
+            "canary_bucket": canary_bucket(job_id) if job_id else None,
+        }
+    if explicit:
+        die(f"invalid FACTORY_EXECUTOR={explicit!r} (want claude|crew)")
+
+    if job_id and target is None:
+        rec = job_record(job_id)
+        if rec:
+            target = rec.get("target")
+
+    if target:
+        tcfg = (cfg.get("targets") or {}).get(target) or {}
+        pinned = (tcfg.get("executor") or "").strip().lower()
+        if pinned in {"claude", "crew"}:
+            return {
+                "executor": pinned,
+                "reason": f"target:{target}",
+                "job": job_id,
+                "target": target,
+                "canary_bucket": canary_bucket(job_id) if job_id else None,
+            }
+        if pinned:
+            die(f"targets.{target}.executor={pinned!r} invalid")
+
+    canary_raw = os.environ.get("FACTORY_EXECUTOR_CANARY")
+    if canary_raw is None or canary_raw == "":
+        canary_raw = crew_cfg.get("canary_percent")
+    if canary_raw is not None and canary_raw != "":
+        try:
+            canary = int(canary_raw)
+        except (TypeError, ValueError):
+            die(f"FACTORY_EXECUTOR_CANARY must be 0..100, got {canary_raw!r}")
+        if canary < 0 or canary > 100:
+            die(f"FACTORY_EXECUTOR_CANARY must be 0..100, got {canary}")
+        if not job_id:
+            # Without a job id, canary cannot bucket — treat as default crew when canary>0
+            # so prepare/doctor paths stay usable; warn via reason.
+            return {
+                "executor": "crew" if canary > 0 else "claude",
+                "reason": "canary_no_job_id",
+                "canary_percent": canary,
+                "job": None,
+                "target": target,
+                "canary_bucket": None,
+            }
+        bucket = canary_bucket(job_id)
+        use_crew = bucket < canary
+        return {
+            "executor": "crew" if use_crew else "claude",
+            "reason": "canary",
+            "canary_percent": canary,
+            "canary_bucket": bucket,
+            "job": job_id,
+            "target": target,
+        }
+
+    default = (crew_cfg.get("default_executor") or "crew").strip().lower()
+    if default not in {"claude", "crew"}:
+        die(f"crew.default_executor={default!r} invalid")
+    return {
+        "executor": default,
+        "reason": "default",
+        "job": job_id,
+        "target": target,
+        "canary_bucket": canary_bucket(job_id) if job_id else None,
+    }
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    p.add_argument("--job")
+    p.add_argument("--target")
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+    out = resolve(args.job, args.target)
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(out["executor"])
+        print(f"# reason={out['reason']}", file=sys.stderr)
+        if out.get("canary_bucket") is not None and out.get("canary_percent") is not None:
+            print(f"# canary bucket={out['canary_bucket']} percent={out['canary_percent']}",
+                  file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

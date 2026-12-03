@@ -6,13 +6,15 @@ NG AI Factory keeps **control** (`job` / `eval` / `evolve` / metrics). [KiroCrew
 
 | Setting | Value |
 |---|---|
-| Executor | `FACTORY_EXECUTOR=crew` (default after golden `005-add-a-clamp-min`; set `claude` to override) |
+| Executor | `factory/bin/executor` → default `crew`; kill / canary / per-target supported |
+| Pins | `factory/pins.json` — kirocrew `0.16.0`, `@agentclientprotocol/claude-agent-acp@0.114.0` |
 | Crew home | `KIROCREW_HOME=$HOME/.kiro/crew-ai-factory` |
 | Port | `KIROCREW_PORT=5477` |
 | Harness | `kirocrew config set agent.acp_backend claude` |
 | Telemetry | `kirocrew telemetry disable` |
 | Sole Crew API | `factory/bin/crew-session` |
 | Agent prompts | `.kiro/agents/factory-*.json` (from `.claude/agents/*.md`) |
+| Env template | `factory/crew.env.example` → `factory/crew.env` (gitignored) |
 
 ## Install (operator)
 

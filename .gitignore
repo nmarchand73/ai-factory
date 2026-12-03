@@ -8,5 +8,9 @@ __pycache__/
 /factory/evals/
 /factory/metrics.json
 /factory/.crew-mock/
+/factory/crew.env
+/factory/*.env
+!/factory/crew.env.example
+!/factory/crew-e2e.env.example
 
 .DS_Store

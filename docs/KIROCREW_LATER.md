@@ -1,16 +1,17 @@
-# Later backlog (not Phase 1)
+# Later backlog
 
-Captured from the Phase 1 plan. Do not start these until Phase 1 e2e is green and `FACTORY_EXECUTOR=crew` is intentional.
+Phase 1 e2e is green (`FACTORY_EXECUTOR=crew` default). Items below are post-Phase-1 hardening.
 
 ## A — Prod hardening
 
-- Version pins for KiroCrew + `@agentclientprotocol/claude-agent-acp`
-- Secrets / `.env` handling for factory `KIROCREW_HOME`
-- Backup / restore of Crew home vs factory `jobs/` / `evolution/`
-- Kill switch and canary (flip executor per target or fraction)
-- Cost caps and alerting when cost is no longer degraded
-- Runbook + CI glue for adapter / agent parity
-- Owners for gateway vs factory control plane
+- [x] Version pins — `factory/pins.json` (kirocrew 0.16.0, claude-agent-acp 0.114.0); `crew-session doctor` checks
+- [x] Secrets / `.env` — `factory/crew.env.example` (gitignored `factory/crew.env`)
+- [ ] Backup / restore of Crew home vs factory `jobs/` / `evolution/`
+- [x] Kill switch and canary — `factory/bin/executor` + `FACTORY_EXECUTOR_KILL` / `FACTORY_EXECUTOR_CANARY` / `targets.*.executor`
+- [x] Cost caps — `FACTORY_CREW_COST_CAP_USD` / `crew.cost_cap_usd` (start refuses at/over cap)
+- [x] Runbook + CI glue — mock doctor + executor smoke + agent parity in CI
+- [x] Owners — `crew.owners` in `config.json` (fill real names when known)
+- [ ] Alerting when cost_cap / gateway issues fire (see A2)
 
 ## A2 — Admin alerts
 
