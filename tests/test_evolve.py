@@ -26,7 +26,7 @@ class Evolve(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = self.tmp / "root"
         (self.root / "factory" / "bin").mkdir(parents=True)
-        for name in ("evolve", "eval", "job", "gate", "route", "target"):
+        for name in ("evolve", "eval", "job", "gate", "route", "target", "kiro-agents", "crew-session"):
             shutil.copy(SRC / "factory" / "bin" / name, self.root / "factory" / "bin" / name)
         shutil.copy(SRC / "factory" / "config.json", self.root / "factory" / "config.json")
         shutil.copytree(SRC / "evals", self.root / "evals")
@@ -204,6 +204,9 @@ class Approval(Evolve):
         self.evolve("decide", cid, "a", "approve", "--by", "bob")
         self.evolve("apply", cid, "a")
         self.assertNotEqual(self.builder.read_text(), original)
+        kiro = self.root / ".kiro" / "agents" / "factory-builder.json"
+        self.assertTrue(kiro.exists(), "evolve apply should refresh .kiro/agents via kiro-agents")
+        self.assertEqual(json.loads(kiro.read_text())["name"], "factory-builder")
         backup = self.evo / "versions" / "agent__builder" / "v1.0.md"
         self.assertEqual(backup.read_text(), original)                           # the old version is untouched
         new = self.evo / "versions" / "agent__builder" / "v1.1.md"

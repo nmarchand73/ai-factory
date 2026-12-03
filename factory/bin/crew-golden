@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Golden path under Crew: intake → route → spec → build → gate → review → approve.
+# Creates no GitHub issue; expects an existing job (e.g. job create sandbox <n>).
+# Requires a running gateway. Prefer FACTORY_EXECUTOR=crew (repo default after golden).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$ROOT"
+
+JOB_ID="${1:?usage: crew-golden <job-id>}"
+export PATH="${PATH}"
+export FACTORY_CREW_TRANSPORT="${FACTORY_CREW_TRANSPORT:-http}"
+export FACTORY_CREW_FORCE_HEADLESS="${FACTORY_CREW_FORCE_HEADLESS:-1}"
+export FACTORY_CREW_APPROVAL_MODE="${FACTORY_CREW_APPROVAL_MODE:-trust}"
+export KIROCREW_HOME="${KIROCREW_HOME:-$HOME/.kiro/crew-ai-factory}"
+export KIROCREW_PORT="${KIROCREW_PORT:-5477}"
+export FACTORY_EXECUTOR=crew
+TIMEOUT="${CREW_GOLDEN_TIMEOUT:-900}"
+
+JOB_JSON="$ROOT/factory/jobs/$JOB_ID/job.json"
+[[ -f "$JOB_JSON" ]] || { echo "crew-golden: no job $JOB_ID" >&2; exit 1; }
+
+python3 - <<'PY' "$ROOT" "$JOB_ID" "$TIMEOUT"
+import json, os, subprocess, sys
+from pathlib import Path
+
+ROOT, JOB_ID, TIMEOUT = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+CREW = ROOT / "factory/bin/crew-session"
+JOB = ROOT / "factory/bin/job"
+ROUTE = ROOT / "factory/bin/route"
+GATE = ROOT / "factory/bin/gate"
+CFG = json.loads((ROOT / "factory/config.json").read_text())
+
+
+def load():
+    return json.loads((ROOT / "factory/jobs" / JOB_ID / "job.json").read_text())
+
+
+def sh(argv, check=True):
+    print("+", " ".join(str(a) for a in argv), flush=True)
+    r = subprocess.run([str(a) for a in argv], cwd=ROOT, text=True)
+    if check and r.returncode != 0:
+        raise SystemExit(r.returncode)
+    return r
+
+
+def header(job, extra=""):
+    t = CFG["targets"][job["target"]]
+    owner_repo = t["repo"]
+    base = t.get("base_branch", "main")
+    job_dir = ROOT / "factory/jobs" / job["id"]
+    line = (
+        f"Job: {job['id']}. Target: {job['target']} ({owner_repo}). "
+        f"Job folder: {job_dir}/. Factory root: {ROOT}. "
+        f"Target clone: {ROOT}/targets/{job['target']}/repo. "
+        f"Worktree: {job['worktree']}. Branch: {job['branch']}. "
+        f"Base: origin/{base}. Issue: #{job['issue']}. "
+        f"Checks: {ROOT}/targets/{job['target']}/checks.sh. "
+        f"Notes: {ROOT}/targets/{job['target']}/notes.md."
+    )
+    return f"{line} {extra}".strip()
+
+
+def port_for(job, kind="builder"):
+    n = int(job["id"].split("-", 1)[0])
+    base = CFG["ports"]["base"]
+    step = CFG["ports"]["step"]
+    off = {"builder": 0, "ux": 1, "ui": 2}[kind]
+    return base + step * n + off
+
+
+def run_agent(agent, prompt):
+    sh([CREW, "run", "--agent", agent, "--job", JOB_ID, "--cwd", str(ROOT),
+        "--prompt", prompt, "--timeout", TIMEOUT, "--poll", "3"])
+
+
+sh([CREW, "doctor"])
+job = load()
+print(f"golden start: {job['id']} stage={job['stage']} issue=#{job['issue']}", flush=True)
+
+# --- intake ---
+if job["stage"] == "intake":
+    run_agent("factory-intake", header(job))
+    sh([JOB, "sync", JOB_ID])
+    job = load()
+    decision = (job.get("intake") or {}).get("decision")
+    if decision != "ACCEPT":
+        print(f"golden: intake decision={decision}; stop", flush=True)
+        raise SystemExit(3)
+    sh([ROUTE, JOB_ID])
+    sh([JOB, "advance", JOB_ID, "spec"])
+    job = load()
+
+# --- spec ---
+if job["stage"] == "spec":
+    run_agent("factory-spec-writer", header(job))
+    sh([JOB, "advance", JOB_ID, "build"])
+    job = load()
+
+# --- build ---
+if job["stage"] == "build":
+    rnd = job["round"] or 1
+    extra = f"Build round {rnd}. Port: {port_for(job)}."
+    run_agent("factory-builder", header(job, extra))
+    sh([JOB, "sync", JOB_ID])
+    build = (ROOT / "factory/jobs" / JOB_ID / "build.md").read_text().splitlines()[0]
+    if not build.startswith("STATUS: READY"):
+        print(f"golden: builder not READY ({build}); stop", flush=True)
+        raise SystemExit(4)
+    sh([JOB, "advance", JOB_ID, "gate"])
+    job = load()
+
+# --- gate ---
+if job["stage"] == "gate":
+    r = sh([GATE, JOB_ID], check=False)
+    if r.returncode != 0:
+        print("golden: gate FAIL; stop", flush=True)
+        raise SystemExit(5)
+    sh([JOB, "advance", JOB_ID, "review"])
+    job = load()
+
+# --- review (code only for sandbox low-risk) ---
+if job["stage"] == "review":
+    rnd = job["round"] or 1
+    reviewers = list((job.get("agents") or {}).get("reviewers") or {"code": "haiku"})
+    # agents.reviewers is {name: model}
+    names = list((job.get("agents") or {}).get("reviewers", {"code": "haiku"}).keys())
+    for name in names:
+        run_agent(f"factory-reviewer-{name}", header(job, f"Review round {rnd}."))
+    sh([JOB, "sync", JOB_ID])
+    sh([JOB, "advance", JOB_ID, "approve"])
+    job = load()
+
+# --- approve ---
+if job["stage"] == "approve":
+    pr = job.get("pr")
+    rnd = job["round"] or 1
+    run_agent("factory-approver", header(job, f"PR: #{pr}. Final round: {rnd}."))
+    sh([JOB, "sync", JOB_ID])
+    decision = (ROOT / "factory/jobs" / JOB_ID / "decision.md")
+    first = decision.read_text().splitlines()[0] if decision.exists() else "?"
+    print(f"golden decision: {first}", flush=True)
+    if first.strip() == "APPROVE":
+        sh([JOB, "merge", JOB_ID], check=False)
+
+job = load()
+print(json.dumps({
+    "job": job["id"],
+    "stage": job["stage"],
+    "pr": job.get("pr"),
+    "pr_url": job.get("pr_url"),
+    "gate": job.get("gate"),
+    "reviews": job.get("reviews"),
+    "crew_session_id": job.get("crew_session_id"),
+    "crew_sessions": len(job.get("crew_sessions") or []),
+    "cost_usd": job.get("cost_usd"),
+}, indent=2))
+print(f"golden done: stage={job['stage']}", flush=True)
+PY

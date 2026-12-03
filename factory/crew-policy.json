@@ -1,0 +1,59 @@
+{
+  "description": "Phase 2 tool policy overlays applied by kiro-agents generate onto .kiro/agents allowedTools.",
+  "default": {
+    "deny": [],
+    "allow_only": null
+  },
+  "roles": {
+    "intake": {
+      "deny": ["execute_bash"],
+      "note": "Intake reads the target clone; no shell."
+    },
+    "spec-writer": {
+      "deny": ["execute_bash"],
+      "note": "Spec is markdown only."
+    },
+    "reviewer-code": {
+      "deny": [],
+      "note": "May use execute_bash for read-only git/diff confirmation; never rewrite."
+    },
+    "reviewer-ux": {
+      "deny": [],
+      "note": "Needs fs_write for the review artifact."
+    },
+    "reviewer-ui": {
+      "deny": []
+    },
+    "reviewer-security": {
+      "deny": []
+    },
+    "builder": {
+      "deny": [],
+      "note": "Needs execute_bash + fs_write for the worktree."
+    },
+    "approver": {
+      "deny": []
+    },
+    "retrospective": {
+      "deny": ["execute_bash"],
+      "allow_only": ["fs_read", "grep", "glob", "fs_write"]
+    },
+    "eval-judge": {
+      "deny": ["execute_bash"],
+      "allow_only": ["fs_read", "grep", "glob", "fs_write"]
+    }
+  },
+  "smokes": {
+    "deny": [
+      {"role": "intake", "tool": "execute_bash"},
+      {"role": "spec-writer", "tool": "execute_bash"},
+      {"role": "retrospective", "tool": "execute_bash"},
+      {"role": "eval-judge", "tool": "execute_bash"}
+    ],
+    "allow": [
+      {"role": "builder", "tool": "execute_bash"},
+      {"role": "builder", "tool": "fs_write"},
+      {"role": "intake", "tool": "fs_read"}
+    ]
+  }
+}

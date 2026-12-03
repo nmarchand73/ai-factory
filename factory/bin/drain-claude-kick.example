@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Example FACTORY_DRAIN_CLAUDE_CMD hook for drain --kick when executor=claude.
+# Copy, adapt, and point env at it:
+#   export FACTORY_DRAIN_CLAUDE_CMD="/path/to/drain-claude-kick.example {job}"
+#
+# Claude Code's Agent tool only runs inside a Claude session — this hook is the
+# bridge from cron/systemd. Replace the body with whatever starts your session
+# (claude CLI, tmux wrapper, etc.). job.json stays the sole ledger.
+set -euo pipefail
+JOB_ID="${1:?usage: drain-claude-kick.example <job-id>}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+echo "drain-claude-kick: job=$JOB_ID — replace this stub with your Claude runner" >&2
+echo "hint: open a Claude Code session and /factory run for this job, or wire claude CLI here" >&2
+exit 1

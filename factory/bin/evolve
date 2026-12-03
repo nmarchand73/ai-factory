@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -532,9 +533,28 @@ def cmd_apply(cid, change):
     write(snap_path(skill, v), new_text)
     write(path, new_text)
     save_registry(reg)
+    sync_kiro_agent(skill)
     log("deployed", cycle=cid, change=change, skill=skill, version=v)
     board()
     print(f"{skill}: v{prev['version']} -> v{v} (backup kept in {rel(snap_path(skill, prev['version']))})")
+
+
+def sync_kiro_agent(skill):
+    """Refresh `.kiro/agents/factory-*.json` when an agent:* skill is applied/rolled back.
+
+    Protected agents (eval-judge, retrospective) are never in `scope()`, so they
+    never reach apply — but regenerate is still a no-op for non-agent skills.
+    """
+    if not skill.startswith("agent:"):
+        return
+    role = skill.partition(":")[2]
+    if role in PROTECTED_AGENTS:
+        return
+    gen = FACTORY / "bin" / "kiro-agents"
+    if not gen.exists():
+        return
+    subprocess.run([sys.executable, str(gen), "generate"], check=False,
+                   cwd=ROOT, capture_output=True, text=True)
 
 
 def cmd_rollback(skill, version, opts):
@@ -554,6 +574,7 @@ def cmd_rollback(skill, version, opts):
     write(snap_path(skill, v), target)
     write(ROOT / entry["path"], target)
     save_registry(reg)
+    sync_kiro_agent(skill)
     for key, c in changes_state().items():
         if c.get("skill") == skill and c["status"] in {"deployed", "measured"} and vkey(c["version"]) > vkey(version):
             log("rolled_back", cycle=c["cycle"], change=c["change"], skill=skill, version=v,

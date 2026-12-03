@@ -67,8 +67,7 @@
       "merge_method": "squash",
       "protected_paths": [
         ".github/workflows/*"
-      ],
-      "archived": true
+      ]
     },
     "djset": {
       "repo": "nmarchand73/djset",
@@ -102,5 +101,15 @@
     "measure_min_samples": 3,
     "delivered_fraction": 0.5,
     "regression_points": 3
+  },
+  "crew": {
+    "default_executor": "crew",
+    "kill": false,
+    "canary_percent": null,
+    "cost_cap_usd": null,
+    "owners": {
+      "gateway": "operator",
+      "control_plane": "operator"
+    }
   }
 }

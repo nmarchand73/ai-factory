@@ -1,0 +1,21 @@
+Factory health, last 28 days (as of 2026-12-03T20:27:40Z)
+
+  BAD   throughput_7d                     0   target >= 3
+  ok    lead_time_p50_h                0.16   target <= 4
+  ok    cycle_efficiency                0.9   target >= 0.6
+  ok    first_pass_yield               0.75   target >= 0.6
+  ok    avg_rounds                     1.25   target <= 1.5
+  ok    autonomy                          1   target >= 0.6
+  ok    escalation_rate                   0   target <= 0.3
+  watch agent_confidence              74.83   target >= 80
+  ok    weakest_agent                  67.2   target >= 65
+  ok    eval_pass_rate                    1   target >= 0.85
+  ok    cost_per_merged_job_usd        2.46   target <= 3
+  ok    waste_share                       0   target <= 0.2
+  BAD   overhead_share                 0.81   target <= 0.3
+  ok    stuck_jobs                        0   target <= 0
+  BAD   idle_days                        22   target <= 3
+  -     change_delivery_rate              -   target >= 0.5
+  BAD   security_lens_fire_rate           0   target >= 0.1
+  ok    browser_tool_available            1   target >= 1
+  watch cycles_with_zero_jobs             1   target <= 0

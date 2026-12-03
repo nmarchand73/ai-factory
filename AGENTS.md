@@ -5,13 +5,20 @@ This repo holds the factory, not the projects' code: projects are declared in `f
 
 ## Rules
 - `factory/bin/job` is the only writer of `factory/jobs/<id>/job.json`; never edit it by hand.
+  Exception for Crew stamps: `factory/bin/crew-session stamp` may append `crew_session_id` /
+  `crew_agent_id` / `crew_sessions[]` only — no stage changes.
+- `factory/bin/crew-session` is the **sole Crew API** (start/wait/status/doctor/stamp). The skill never
+  embeds raw Crew RPC. Agent prompts for Crew live in `.kiro/agents/factory-*.json`; regenerate with
+  `factory/bin/kiro-agents generate`. Only `evolve apply` (and that generator) write those JSON files.
+- Resolve executor with `factory/bin/executor --job <id>` (default `crew`). Kill: `FACTORY_EXECUTOR_KILL=1`. Canary / per-target: see `docs/KIROCREW.md`.
 - Every `gh` call in the code names its repo (`--repo`); don't add any that depends on the working directory.
 - Never edit `targets/*/repo` or `workspaces/` by hand: only the scripts touch them.
 - A target's checks live in `targets/<name>/checks.sh` (non-interactive, never rewrites files).
 - The dashboard only reads files under `factory/`: `config.json`, `jobs/<id>/job.json` and its round files, and
   `jobs/_orchestration.json`, `evals/scores.json`, `evolution/board.json` and `metrics.json`. A new field in `job.json` is written by `factory/bin/job` and read by `factory/dashboard.html`.
 - Costs come from Claude Code's transcripts (`cost_breakdown` in `factory/bin/job`); a model without a price in
-  `config.json` is left out of the cost with a warning, it must never stop a job.
+  `config.json` is left out of the cost with a warning, it must never stop a job. Under `FACTORY_EXECUTOR=crew`,
+  cost may be **degraded** (no fake parity) — see `docs/KIROCREW.md`.
 
 - What each agent is judged on lives in `evals/criteria.json` (criteria, weights, sources); `docs/EVALS.md` is generated from it (`factory/bin/eval docs > docs/EVALS.md`). A change to an agent's assignment or output format must update the criteria, `format_checks` and the rules in `factory/bin/eval`, and the eval cases in `evals/`.
 - An eval case runs in `factory/evals/runs/` (gitignored), never in a real job.
@@ -30,7 +37,8 @@ This repo holds the factory, not the projects' code: projects are declared in `f
   format updates `shape_errors` in `evolve`, the retrospective's criteria and its eval cases.
 
 ## Validation
-`python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py` (fake `gh`, local git repos, synthetic transcripts).
+`python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_crew_session.py tests/test_kiro_agents.py` (fake `gh`, local git repos, synthetic transcripts, Crew mock transport).
+`factory/bin/kiro-agents generate --check` keeps `.kiro/agents` in parity with `.claude/agents`.
 
 ## Commands
 `/factory run [<target>]`, `/factory run <target>#<n>`, `/factory eval [<agent>|all] [<case>]`, `/factory scores`, `/factory retro [<cycle>]`, `/factory evolve [rollback <skill> <version>]`, `/factory health`, `/factory <free text>`.

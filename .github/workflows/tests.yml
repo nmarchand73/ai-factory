@@ -24,7 +24,25 @@ jobs:
       - name: Unit tests
         env:
           BROWSE_NO_SANDBOX: "1"   # the runner image restricts Chrome's sandbox
-        run: python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py
+          FACTORY_CREW_TRANSPORT: mock
+        run: python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py
+      - name: Kiro agent prompt parity
+        run: factory/bin/kiro-agents generate --check
+      - name: Crew policy deny/allow smoke
+        run: factory/bin/crew-policy-smoke
+      - name: Crew adapter mock doctor
+        env:
+          FACTORY_CREW_TRANSPORT: mock
+        run: factory/bin/crew-session doctor
+      - name: Crew health mock
+        env:
+          FACTORY_CREW_TRANSPORT: mock
+        # Disk thresholds at 0 so a full runner disk does not fail the smoke.
+        run: factory/bin/crew-health --disk-warn-pct 0 --disk-fail-pct 0
+      - name: Executor resolve smoke
+        run: |
+          test "$(factory/bin/executor)" = "crew"
+          FACTORY_EXECUTOR_KILL=1 test "$(factory/bin/executor)" = "claude"
       - name: docs/EVALS.md is up to date
         run: |
           factory/bin/eval docs > /tmp/EVALS.md

@@ -1204,7 +1204,8 @@ const firstLines = new Map()
 async function refreshDrawer() {
   const job = jobs.find((j) => j.id === openJobId)
   if (!job) return
-  $('d-num').textContent = `${job.target ? job.target + ' · ' : ''}${job.id} · ${job.stage}${job.round ? ` · round ${job.round}` : ''} · ${money(Number(job.cost_usd))} · ${elapsed(job)}`
+  const crew = job.crew_session_id ? ` · crew ${job.crew_session_id}` : ''
+  $('d-num').textContent = `${job.target ? job.target + ' · ' : ''}${job.id} · ${job.stage}${job.round ? ` · round ${job.round}` : ''} · ${money(Number(job.cost_usd))} · ${elapsed(job)}${crew}`
   $('d-title').textContent = job.title
   $('d-links').innerHTML = links(job)
 

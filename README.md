@@ -2,10 +2,12 @@
 
 **The AI software factory that gets better with every run, and only changes when you say so.**
 
-Label a GitHub issue; Claude Code agents spec, build, check and review it, then merge the PR or hand it to you with a clear
-reason. What sets it apart is what happens next: after each run the factory **grades its own agents, finds where they fell
-short, and proposes precise fixes to their prompts**. You approve or reject each one, it measures whether the fix worked,
-and you can roll any of them back.
+Label a GitHub issue; stage agents spec, build, check and review it, then merge the PR or hand it to you with a clear
+reason. A Claude Code session is the **orchestrator**; by default agents run on a [KiroCrew](https://github.com/kirodotdev/KiroCrew)
+gateway (`FACTORY_EXECUTOR=crew`), or via the Claude Code Agent tool if you set `FACTORY_EXECUTOR=claude`. What sets it
+apart is what happens next: after each run the factory **grades its own agents, finds where they fell short, and proposes
+precise fixes to their prompts**. You approve or reject each one, it measures whether the fix worked, and you can roll any
+of them back.
 
 ## It improves itself, under your control
 
@@ -39,7 +41,7 @@ See [EVOLUTION](docs/EVOLUTION.md).
 
 ## How a job runs
 
-![The pipeline: intake, spec, build, gate, parallel reviewers, approver](docs/img/pipeline.png)
+![The pipeline: orchestrator and KiroCrew executor, then intake → spec → build → gate → parallel reviewers → approver](docs/img/pipeline.png)
 
 | Step | Who | What it does |
 |---|---|---|
@@ -56,13 +58,21 @@ review rounds), in API-equivalent terms.
 ## Quick start
 
 ```bash
+# Crew gateway (default executor) — once per machine / day
+export KIROCREW_HOME="$HOME/.kiro/crew-ai-factory" KIROCREW_PORT=5477
+kirocrew gateway --port 5477 --approval reads --no-crons   # leave running
+factory/bin/crew-session doctor                            # must report ok
+
 factory/bin/target add my-project owner/repo      # clone, labels, checks.sh and notes.md to complete
 $EDITOR targets/my-project/checks.sh targets/my-project/notes.md
 factory/bin/target check my-project               # must end with "target is ready"
 gh issue edit 12 --repo owner/repo --add-label factory
-claude                                            # in a fresh session, at the root of THIS repo
+claude                                            # fresh session at the root of THIS repo
 > /factory run my-project#12                      # or /factory run for every queue
 ```
+
+Set `FACTORY_EXECUTOR=claude` to skip Crew and spawn agents with the Claude Code Agent tool. Dual dashboards: factory
+jobs/PRs at `factory/dashboard.html`; live agent turns at `http://localhost:5477` (`kirocrew token`).
 
 The factory lives in its own repo and works on projects from the outside (a local clone and one git worktree per job), so
 one factory serves any number of repos and they only receive PRs.
@@ -97,10 +107,10 @@ findings that give the vector, a fix and ideally a CWE id. Intake routes it from
 queries or HTML, secrets, payments); after the gate, `route --diff` also adds it when the diff touches a sensitive path or
 adds a risky line (`innerHTML`, `eval(`, a CDN script, a secret), whatever intake rated.
 
-**Honest costs.** Every agent's tokens are priced per model (`prices_usd_per_mtok`) from Claude Code's transcripts, plus the
-orchestrator session's own, shared between the jobs running at the time and not billed while a job waits on a person.
-`factory/bin/job summary` splits them per project, step and agent. The orchestrator was about 40% of a job's cost, mostly
-re-reading its context: run `/factory run` in a fresh session.
+**Honest costs.** Under Claude transcripts, tokens are priced per model (`prices_usd_per_mtok`). Under Crew, `job sync`
+sums `crew_sessions[].cost_usd` from session `turn_stats` (never invent costs if missing). Orchestrator-session tokens are
+shared between jobs running at the time and not billed while a job waits on a person. `factory/bin/job summary` splits
+costs per project, step and agent. Run `/factory run` in a fresh session.
 
 **A dashboard to run it from.** One swimlane per project, most recently active first, GitHub links on every card (open the PR
 to merge, open the issue to answer), a count of what needs you, optional notifications, and archived projects tucked away.
@@ -118,7 +128,8 @@ NG AI Factory is a fork of ZazenCodes' [software factory v2](https://github.com/
 projects from outside them instead of being copied into each; per-agent confidence scores, eval cases and an eval judge;
 the health board; the retrospective and the approved, versioned, measured self-improvement loop; application
 documentation by the builder; diff-based security routing; per-agent and per-project costs; project archiving; a
-dashboard with GitHub links; an interactive bilingual manual. The full list is in [ORIGIN](docs/ORIGIN.md).
+dashboard with GitHub links; an interactive bilingual manual; optional [KiroCrew](docs/KIROCREW.md) execution
+(default after golden e2e) with dual dashboards. The full list is in [ORIGIN](docs/ORIGIN.md).
 
 ## What to expect, honestly
 
@@ -130,9 +141,9 @@ cases, but not months of production use.
 - **The security reviewer has not yet run on a real job.** It is routed and tested, but the jobs so far were cosmetic.
 - **It is not a replacement for review.** The approver merges only when everything passes and nothing sensitive is touched;
   protected paths and anything it doubts go to you.
-- **Costs are API-equivalent estimates**, not an invoice.
-- **It needs a GitHub repo, the `gh` CLI, Claude Code, and a `checks.sh` per project** that actually catches mistakes. The
-  factory is only as safe as those checks.
+- **Costs are estimates** (Claude price table and/or Crew `cost_usd`), not an invoice.
+- **It needs a GitHub repo, the `gh` CLI, Claude Code, a `checks.sh` per project, and (by default) a KiroCrew gateway** with
+  Claude ACP. The factory is only as safe as those checks.
 - **It builds and opens PRs; it never deploys.**
 
 ## Commands
@@ -145,14 +156,23 @@ cases, but not months of production use.
 | `/factory retro` · `evolve` | improvement plan, approved change by change; roll back a skill version |
 | `factory/bin/target archive <name>` | stop building a project and hide it on the dashboard |
 | `factory/bin/job summary` | jobs and their cost per project, step and agent |
+| `factory/bin/crew-session doctor` · `run` | Crew gateway check and one-shot stage agent (start+wait+stamp) |
+| `factory/bin/crew-golden <job-id>` | sandbox golden path under Crew through gate → merge |
+| `factory/bin/crew-health` · `--notify` | gateway / stuck jobs / disk / cost-cap alerts (optional Slack) |
+| `factory/bin/crew-backup` | backup / restore `jobs`, `evolution`, Crew home (caches excluded) |
+| `factory/bin/crew-policy-smoke` | deny/allow checks for `factory/crew-policy.json` |
+| `factory/bin/drain --plan` · `--once` | Phase 3 queue drain / thin Conductor (`job.json` sole ledger) |
 
-Dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/dashboard.html>.
+Factory dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/dashboard.html>.  
+Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
 
 ## Documentation
 
 - **[Manual](docs/manuel-factory.html)** (English and French, interactive), or
   [view it in the browser](https://htmlpreview.github.io/?https://github.com/nmarchand73/ai-factory/blob/main/docs/manuel-factory.html)
 - [Agent evals and confidence](docs/EVALS.md) · [Self-improvement](docs/EVOLUTION.md) · [Health KPIs](docs/HEALTH.md)
+- [KiroCrew executor](docs/KIROCREW.md) · [human runbook](docs/KIROCREW_RUNBOOK.md) · [e2e gates](docs/KIROCREW_E2E.md)
+  (default `FACTORY_EXECUTOR=crew` after golden sandbox job)
 - [AGENTS.md](AGENTS.md): rules for working on the factory itself
 
 ## Configuration and tests
@@ -160,16 +180,22 @@ Dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/d
 `factory/config.json`: `concurrency`, `max_rounds`, reviewer models per risk and per surface, projects under `targets`,
 prices for the cost report. Agent models are the `model:` line of `.claude/agents/*.md`; restart the session after editing one.
 
+Optional executor: `FACTORY_EXECUTOR=crew|claude` (default **crew** after golden e2e). Crew costs come from
+session `turn_stats.cost_usd` when present — see [KIROCREW.md](docs/KIROCREW.md). Do not invent costs.
+
 ```bash
-python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py
+python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py
+factory/bin/kiro-agents generate --check
+factory/bin/crew-policy-smoke
 ```
 
 ## Layout
 
 ```
-.claude/skills/factory, .claude/agents    the orchestrator and the 9 agents
+.claude/skills/factory, .claude/agents    the orchestrator and the stage agents
+.kiro/agents/factory-*.json               Crew agent specs (generated; evolve refreshes)
 factory/                                  config.json, bin/ (the scripts), dashboard.html, evolution/
-evals/                                    eval cases, fixtures and judge rubrics
+evals/                                    eval cases, fixtures, judge rubrics, baselines/
 targets/<name>/checks.sh, notes.md        per-project checks and guidance
-docs/                                     manual, EVALS, EVOLUTION, HEALTH, screenshots
+docs/                                     manual, EVALS, EVOLUTION, HEALTH, KIROCREW, screenshots
 ```

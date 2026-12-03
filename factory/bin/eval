@@ -23,12 +23,18 @@ Usage:
   eval prepare <agent> <case> [--run ID]
                                        build a scratch job (and a git worktree) for a case and print
                                        the prompt to give the agent (JSON)
+  eval execute <run-dir>               when FACTORY_EXECUTOR=crew, run the prepared prompt via
+                                       factory/bin/crew-session (factory-<agent>); no-op helper for
+                                       Claude (prints how the orchestrator should spawn)
   eval check <run-dir>                 score a finished run: the case's expectations, the process
                                        metrics from the transcript, and a result.json
   eval judge-prep --run-dir <dir>      print the prompt for the eval-judge agent on an eval run
   eval judge-prep --job <id> --agent <agent>
                                        the same for an agent's output in a real job
   eval docs                            the criteria of every agent as Markdown (docs/EVALS.md)
+
+Crew notes: process/transcript criteria may degrade under Crew (different transcript layout).
+Output-file expectations and the eval-judge path stay required. See docs/KIROCREW.md.
 """
 
 import importlib.machinery
@@ -1759,7 +1765,85 @@ def cmd_prepare(agent, name, run_id):
     prompt = header + AGENT_SUFFIX.get(agent, "")
     if agent.startswith("reviewer-"):
         prompt += " Review round 1."
-    print(json.dumps({"run_dir": str(run_dir), "agent": agent, "case": name, "subagent_type": agent, "prompt": prompt}, indent=2))
+    print(json.dumps({
+        "run_dir": str(run_dir),
+        "agent": agent,
+        "case": name,
+        "subagent_type": agent,
+        "crew_agent": f"factory-{agent}",
+        "prompt": prompt,
+        "executor": os.environ.get("FACTORY_EXECUTOR", "crew"),
+    }, indent=2))
+
+
+def cmd_execute(run_dir):
+    """Run a prepared eval case under FACTORY_EXECUTOR=crew via crew-session.
+
+    Claude path: the orchestrator still spawns via Agent tool — this command
+    only prints the prepared payload. Crew path: start + wait + stamp metadata
+    into the run dir. Process criteria that need Claude transcripts may be
+    skipped later in `check` when no transcript is present.
+    """
+    run_dir = Path(run_dir)
+    case_path = run_dir / "case.json"
+    if not case_path.exists():
+        die(f"{run_dir} is not a prepared eval run")
+    case = json.loads(case_path.read_text())
+    agent = case["agent"]
+    name = case["case"]
+    # Rebuild the same prompt prepare would have printed.
+    job_dir = run_dir / "job"
+    clone = run_dir / "clone"
+    wt = run_dir / "worktree" if (run_dir / "worktree").exists() else None
+    notes = run_dir / "notes.md"
+    checks = run_dir / "checks.sh"
+    header = (f"Job: eval-{name}. Target: eval (eval/fixture). Job folder: {job_dir}/. Factory root: {ROOT}. "
+              f"Target clone: {clone if wt else 'none'}. Worktree: {wt or 'none'}. Branch: factory/eval. Base: origin/main. "
+              f"Issue: #1. Checks: {checks}. Notes: {notes}.")
+    prompt = header + AGENT_SUFFIX.get(agent, "")
+    if agent.startswith("reviewer-"):
+        prompt += " Review round 1."
+    executor = os.environ.get("FACTORY_EXECUTOR", "crew")
+    payload = {
+        "run_dir": str(run_dir),
+        "agent": agent,
+        "case": name,
+        "subagent_type": agent,
+        "crew_agent": f"factory-{agent}",
+        "prompt": prompt,
+        "executor": executor,
+    }
+    if executor != "crew":
+        print(json.dumps({**payload, "action": "spawn_via_claude_Agent_tool"}, indent=2))
+        return
+    crew = FACTORY / "bin" / "crew-session"
+    # --cwd must be the factory root so `.kiro/agents/factory-*.json` resolve as
+    # project templates (empty cwd makes Crew look for a Bot of that name).
+    # Prefer crew-session run (start+wait+optional stamp). Eval jobs live under
+    # evals/runs/, so stamp is usually skipped; we still persist run JSON here.
+    run = subprocess.run(
+        [sys.executable, str(crew), "run",
+         "--agent", f"factory-{agent}", "--job", f"eval-{name}",
+         "--cwd", str(ROOT), "--prompt", prompt,
+         "--timeout", os.environ.get("FACTORY_EVAL_CREW_TIMEOUT", "900")],
+        capture_output=True, text=True, check=False,
+        env={**os.environ, "FACTORY_CREW_FORCE_HEADLESS": os.environ.get("FACTORY_CREW_FORCE_HEADLESS", "1")})
+    combined = json.loads(run.stdout) if run.stdout.strip().startswith("{") else {"raw": run.stdout, "stderr": run.stderr}
+    started = combined.get("start") or combined
+    finished = combined.get("wait") or combined
+    (run_dir / "crew_session.json").write_text(json.dumps(started, indent=2) + "\n")
+    (run_dir / "crew_wait.json").write_text(json.dumps(finished, indent=2) + "\n")
+    (run_dir / "crew_run.json").write_text(json.dumps(combined, indent=2) + "\n")
+    if run.returncode != 0:
+        die(f"crew-session run failed ({run.returncode}): {run.stderr or run.stdout}")
+    sid = (started or {}).get("session_id") if isinstance(started, dict) else None
+    print(json.dumps({
+        **payload,
+        "session_id": sid,
+        "wait": finished,
+        "stamp": combined.get("stamp") if isinstance(combined, dict) else None,
+        "cost_degraded": finished.get("cost_degraded", True) if isinstance(finished, dict) else True,
+    }, indent=2))
 
 
 def tests_discriminate(run_dir):
@@ -2034,6 +2118,8 @@ def main(argv):
     elif argv[0] == "prepare" and len(argv) in {3, 5}:
         run_id = argv[4] if len(argv) == 5 and argv[3] == "--run" else None
         cmd_prepare(argv[1], argv[2], run_id)
+    elif argv[0] == "execute" and len(argv) == 2:
+        cmd_execute(argv[1])
     elif argv[0] == "check" and len(argv) == 2:
         cmd_check(argv[1])
     elif argv[0] == "judge-prep":

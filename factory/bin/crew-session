@@ -1,0 +1,865 @@
+#!/usr/bin/env python3
+"""Sole Crew API for the factory: start / wait / status / doctor.
+
+Talks to a running KiroCrew gateway over HTTP (default), or to a local mock
+store when FACTORY_CREW_TRANSPORT=mock (unit tests). The factory skill and
+`factory/bin/eval` call this; they never embed raw Crew RPC.
+
+Usage:
+  crew-session doctor
+  crew-session start --agent <id> --job <job-id> [--title ...] [--cwd DIR] [--prompt TEXT | --prompt-file PATH | -]
+  crew-session wait <session_id> [--timeout SECS] [--poll SECS] [--artifact PATH]
+  crew-session status <session_id>
+  crew-session stamp --job <job-id> --session <session_id> --agent <id>
+
+Env:
+  KIROCREW_HOME          factory-isolated Crew home (default ~/.kiro/crew-ai-factory)
+  KIROCREW_PORT          gateway port (default 5477)
+  FACTORY_CREW_URL       override base URL (default http://127.0.0.1:$PORT)
+  FACTORY_CREW_TRANSPORT http|mock|cli  (default http)
+  FACTORY_CREW_TOKEN     optional Bearer token (else minted via `kirocrew token --bearer`)
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FACTORY = ROOT / "factory"
+JOBS = FACTORY / "jobs"
+DEFAULT_HOME = Path.home() / ".kiro" / "crew-ai-factory"
+DEFAULT_PORT = 5477
+_TOKEN_CACHE = {"value": None, "expires": 0.0}
+
+
+def die(msg, code=1):
+    print(f"crew-session: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def transport():
+    return os.environ.get("FACTORY_CREW_TRANSPORT", "http").strip().lower() or "http"
+
+
+def gateway_port():
+    return int(os.environ.get("KIROCREW_PORT", DEFAULT_PORT))
+
+
+def base_url():
+    if os.environ.get("FACTORY_CREW_URL"):
+        return os.environ["FACTORY_CREW_URL"].rstrip("/")
+    return f"http://127.0.0.1:{gateway_port()}"
+
+
+def mock_dir():
+    path = Path(os.environ.get("FACTORY_CREW_MOCK_DIR", FACTORY / ".crew-mock"))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def bearer_token():
+    """Resolve a dashboard Bearer token without reading secret files directly.
+
+    Order: FACTORY_CREW_TOKEN env → `kirocrew token --bearer` (official mint).
+    """
+    env = os.environ.get("FACTORY_CREW_TOKEN")
+    if env:
+        return env.strip()
+    if _TOKEN_CACHE["value"] and time.time() < _TOKEN_CACHE["expires"]:
+        return _TOKEN_CACHE["value"]
+    try:
+        proc = subprocess.run(
+            ["kirocrew", "token", "--port", str(gateway_port()), "--bearer", "--ttl", "30m"],
+            capture_output=True, text=True, timeout=20,
+            env={**os.environ, "KIROCREW_HOME": os.environ.get("KIROCREW_HOME", str(DEFAULT_HOME))},
+        )
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:
+        return None
+    if proc.returncode != 0:
+        return None
+    token = (proc.stdout or "").strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+    if not token or " " in token or token.startswith("http"):
+        return None
+    _TOKEN_CACHE["value"] = token
+    _TOKEN_CACHE["expires"] = time.time() + 25 * 60
+    return token
+
+
+def http_json(method, path, body=None, timeout=60, allow_statuses=None):
+    """GET/POST JSON. If allow_statuses is set, return (status, body|None) instead of dying on those codes."""
+    token = bearer_token()
+    # Prefer query token for /api/status (Crew owner path); Bearer for the rest.
+    url = f"{base_url()}{path}"
+    if token and path.startswith("/api/status") and "token=" not in path:
+        sep = "&" if "?" in path else "?"
+        url = f"{base_url()}{path}{sep}token={urllib.parse.quote(token, safe='')}"
+    data = None
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            parsed = json.loads(raw.decode()) if raw else {}
+            if allow_statuses is not None:
+                return resp.status, parsed
+            return parsed
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")
+        if allow_statuses is not None and e.code in allow_statuses:
+            try:
+                parsed = json.loads(detail) if detail else {}
+            except json.JSONDecodeError:
+                parsed = {"raw": detail}
+            return e.code, parsed
+        die(f"HTTP {e.code} {method} {path}: {detail[:500]}")
+    except urllib.error.URLError as e:
+        die(f"gateway unreachable at {base_url()}: {e.reason}")
+
+
+# ---- mock transport --------------------------------------------------------
+
+
+def mock_start(agent, prompt, job, title, cwd):
+    sid = f"mock-{int(time.time() * 1000)}"
+    rec = {
+        "id": sid,
+        "agent": agent,
+        "job": job,
+        "title": title or f"{agent}:{job}",
+        "prompt": prompt,
+        "cwd": cwd,
+        "state": "working",
+        "started": now(),
+        "ended": None,
+        "result": None,
+        "cost_usd": None,
+        "transcript_path": None,
+    }
+    (mock_dir() / f"{sid}.json").write_text(json.dumps(rec, indent=2))
+    # Auto-finish after a tiny delay when FACTORY_CREW_MOCK_AUTO_FINISH=1 (tests).
+    if os.environ.get("FACTORY_CREW_MOCK_AUTO_FINISH", "1") == "1":
+        finish = {
+            **rec,
+            "state": "idle",
+            "ended": now(),
+            "result": {"ok": True, "note": "mock finish"},
+            "cost_usd": None,
+            "cost_degraded": True,
+        }
+        (mock_dir() / f"{sid}.json").write_text(json.dumps(finish, indent=2))
+    return {"session_id": sid, "agent": agent, "job": job, "transport": "mock", "state": "working"}
+
+
+def mock_load(sid):
+    path = mock_dir() / f"{sid}.json"
+    if not path.exists():
+        die(f"unknown mock session {sid}", 2)
+    return json.loads(path.read_text())
+
+
+# ---- http / cli transports -------------------------------------------------
+
+
+def http_start(agent, prompt, job, title, cwd):
+    """Try POST /api/spawn; on auth failure fall back to headless CLI (recommended live path)."""
+    title = title or f"factory:{job}:{agent}"
+    if os.environ.get("FACTORY_CREW_FORCE_HEADLESS", "1") == "1":
+        return headless_start(agent, prompt, job, title, cwd)
+    code, spawned = http_json(
+        "POST", "/api/spawn", {"task": prompt, "agent": agent}, allow_statuses={401, 403})
+    if code not in (401, 403):
+        sid = str(spawned.get("id") or spawned.get("task_id") or "")
+        if sid:
+            return {
+                "session_id": sid,
+                "agent": agent,
+                "job": job,
+                "transport": "http-spawn",
+                "state": "working",
+                "raw": spawned,
+            }
+    # Owner dashboard APIs need local-secret mint; headless is the supported unattended path.
+    return headless_start(agent, prompt, job, title, cwd)
+
+
+def http_status(sid, kind_hint=None):
+    # Try spawn task status first; fall through to slot history on 404.
+    code, task = http_json("GET", f"/api/spawn/{sid}", allow_statuses={404})
+    if code != 404:
+        state = (task.get("status") or task.get("state") or "").lower()
+        if state in {"done", "completed", "success", "failed", "error", "idle"}:
+            mapped = "idle" if state in {"done", "completed", "success", "idle"} else "failed"
+        elif state in {"running", "working", "queued", "pending"}:
+            mapped = "working" if state != "queued" else "queued"
+        else:
+            mapped = state or "working"
+        return {
+            "session_id": sid,
+            "state": mapped,
+            "raw": task,
+            "cost_usd": task.get("cost_usd") or task.get("cost"),
+            "transcript_path": task.get("transcript") or task.get("transcript_path"),
+            "result": task.get("result") or task.get("output"),
+        }
+
+    detail = http_json("GET", f"/api/chat/slots/{sid}?limit=5")
+    # Heuristic: running/working flags on the slot payload.
+    running = detail.get("running")
+    if running is True:
+        state = "working"
+    elif running is False:
+        state = "idle"
+    else:
+        status = (detail.get("status") or detail.get("state") or "idle").lower()
+        state = "working" if status in {"working", "running", "busy"} else status
+    return {
+        "session_id": sid,
+        "state": state,
+        "raw": detail,
+        "cost_usd": detail.get("cost_usd") or detail.get("cost"),
+        "transcript_path": detail.get("transcript_path"),
+        "result": None,
+    }
+
+
+def headless_start(agent, prompt, job, title, cwd):
+    """Start `kirocrew chat --headless` in the background; wait polls the pid.
+
+    Official unattended path against a running gateway (see `kirocrew chat --help`).
+    Dashboard `/api/spawn` often needs owner auth the factory does not hold; headless
+    uses the same local-secret channel as `kirocrew status`.
+    """
+    sid = f"cli-{int(time.time() * 1000)}"
+    work = mock_dir() / sid
+    work.mkdir(parents=True, exist_ok=True)
+    prompt_path = work / "prompt.txt"
+    stdout_path = work / "stdout.json"
+    stderr_path = work / "stderr.txt"
+    prompt_path.write_text(prompt)
+    env = os.environ.copy()
+    env.setdefault("KIROCREW_HOME", str(DEFAULT_HOME))
+    env.setdefault("KIROCREW_PORT", str(gateway_port()))
+    cmd = [
+        "kirocrew", "chat", "--headless",
+        "--agent", agent,
+        "--message-file", str(prompt_path),
+        "--json",
+        "--approval-mode", os.environ.get("FACTORY_CREW_APPROVAL_MODE", "trust"),
+        "--timeout", os.environ.get("FACTORY_CREW_CLI_TIMEOUT", "900"),
+    ]
+    if cwd:
+        cmd.extend(["--cwd", cwd])
+    with stdout_path.open("w") as out, stderr_path.open("w") as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, env=env, cwd=cwd or str(ROOT))
+    rec = {
+        "id": sid,
+        "agent": agent,
+        "job": job,
+        "title": title or f"{agent}:{job}",
+        "transport": "cli-headless",
+        "state": "working",
+        "pid": proc.pid,
+        "cwd": cwd,
+        "started": now(),
+        "ended": None,
+        "stdout_path": str(stdout_path),
+        "stderr_path": str(stderr_path),
+        "cost_usd": None,
+        "cost_degraded": True,
+        "result": None,
+    }
+    (mock_dir() / f"{sid}.json").write_text(json.dumps(rec, indent=2))
+    return {
+        "session_id": sid,
+        "agent": agent,
+        "job": job,
+        "transport": "cli-headless",
+        "state": "working",
+        "pid": proc.pid,
+    }
+
+
+def crew_cost_from_transcript(transcript_path):
+    """Sum meta.turn_stats.cost_usd from a Crew session jsonl. Returns (usd|None, model|None)."""
+    path = Path(transcript_path) if transcript_path else None
+    if not path or not path.exists():
+        return None, None
+    total = 0.0
+    found = False
+    model = None
+    try:
+        with path.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if entry.get("role") != "assistant":
+                    continue
+                stats = (entry.get("meta") or {}).get("turn_stats") or {}
+                if "cost_usd" in stats and stats["cost_usd"] is not None:
+                    total += float(stats["cost_usd"])
+                    found = True
+                    model = stats.get("model") or model
+                if entry.get("model"):
+                    model = entry.get("model") or model
+    except OSError:
+        return None, None
+    return (round(total, 6) if found else None), model
+
+
+def _headless_stdout_done(stdout_path):
+    """True when kirocrew chat --headless already wrote a terminal JSON status.
+
+    The CLI sometimes leaves its PID alive after writing status=done (orphaned ACP
+    children). Wait must harvest on stdout completion, not only on process death.
+    """
+    if not stdout_path:
+        return False, None
+    path = Path(stdout_path)
+    if not path.exists() or path.stat().st_size == 0:
+        return False, None
+    try:
+        text = path.read_text()
+    except OSError:
+        return False, None
+    if not text.strip().startswith("{"):
+        return False, None
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError:
+        return False, None
+    if not isinstance(result, dict):
+        return False, None
+    status = result.get("status")
+    if status in {"done", "error", "timeout", "failed"} or result.get("completed") is True:
+        return True, result
+    if result.get("error"):
+        return True, result
+    return False, result
+
+
+def headless_poll(sid):
+    path = mock_dir() / f"{sid}.json"
+    if not path.exists():
+        die(f"unknown session {sid}", 2)
+    rec = json.loads(path.read_text())
+    if rec.get("state") in {"idle", "failed"}:
+        return {
+            "session_id": sid,
+            "state": rec["state"],
+            "agent": rec.get("agent"),
+            "job": rec.get("job"),
+            "cost_usd": rec.get("cost_usd"),
+            "cost_degraded": rec.get("cost_degraded", True),
+            "transcript_path": rec.get("transcript_path"),
+            "result": rec.get("result"),
+            "returncode": rec.get("returncode"),
+        }
+    pid = rec.get("pid")
+    alive = False
+    if pid:
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except OSError:
+            alive = False
+    stdout_done, early_result = _headless_stdout_done(rec.get("stdout_path"))
+    if alive and not stdout_done:
+        return {
+            "session_id": sid,
+            "state": "working",
+            "agent": rec.get("agent"),
+            "job": rec.get("job"),
+            "cost_usd": None,
+            "cost_degraded": True,
+            "pid": pid,
+        }
+    if alive and stdout_done and pid:
+        # Harvest without waiting forever for orphaned ACP children.
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    # Process exited or stdout already terminal — harvest output.
+    # Headless codes: 0 ok, 3 needs person, 4 timeout, 5 budget.
+    rc = None
+    if pid and not alive:
+        try:
+            waited_pid, status = os.waitpid(pid, os.WNOHANG)
+            if waited_pid == pid:
+                rc = os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else status
+        except ChildProcessError:
+            rc = rec.get("returncode")
+    stdout = Path(rec.get("stdout_path", "")).read_text() if rec.get("stdout_path") else ""
+    stderr = Path(rec.get("stderr_path", "")).read_text() if rec.get("stderr_path") else ""
+    if early_result is not None:
+        result = early_result
+    else:
+        try:
+            result = json.loads(stdout) if stdout.strip().startswith("{") else {"stdout": stdout[-4000:]}
+        except json.JSONDecodeError:
+            result = {"stdout": stdout[-4000:], "stderr": stderr[-2000:]}
+    failed = (rc not in (None, 0)) or bool(isinstance(result, dict) and result.get("error"))
+    if rc is None and not stdout.strip() and stderr.strip():
+        failed = True
+    # Prefer exit_code / status from headless JSON when waitpid couldn't reap.
+    if isinstance(result, dict) and result.get("exit_code") not in (None, 0):
+        failed = True
+        rc = result.get("exit_code") if rc is None else rc
+    if isinstance(result, dict) and result.get("status") in {"error", "timeout", "failed"}:
+        failed = True
+    if isinstance(result, dict) and result.get("error"):
+        failed = True
+    if isinstance(result, dict) and result.get("status") == "done" and result.get("completed") is True:
+        failed = False
+        if rc is None:
+            rc = 0
+    transcript = None
+    if isinstance(result, dict):
+        transcript = result.get("transcript") or result.get("transcript_path")
+    cost_usd, model = crew_cost_from_transcript(transcript)
+    # Headless also reports aggregate credits; keep USD from turn_stats when present.
+    cost_degraded = cost_usd is None
+    rec.update({
+        "state": "failed" if failed else "idle",
+        "ended": now(),
+        "result": result,
+        "returncode": rc,
+        "stderr_tail": stderr[-2000:],
+        "transcript_path": transcript,
+        "cost_usd": cost_usd,
+        "model": model,
+        "cost_degraded": cost_degraded,
+    })
+    path.write_text(json.dumps(rec, indent=2))
+    return {
+        "session_id": sid,
+        "state": rec["state"],
+        "agent": rec.get("agent"),
+        "job": rec.get("job"),
+        "cost_usd": cost_usd,
+        "cost_degraded": cost_degraded,
+        "transcript_path": transcript,
+        "model": model,
+        "result": result,
+        "returncode": rc,
+    }
+
+
+def cli_start(agent, prompt, job, title, cwd):
+    return headless_start(agent, prompt, job, title, cwd)
+
+
+# ---- commands --------------------------------------------------------------
+
+
+def read_prompt(args):
+    if args.prompt is not None:
+        return args.prompt
+    if args.prompt_file == "-":
+        return sys.stdin.read()
+    if args.prompt_file:
+        return Path(args.prompt_file).read_text()
+    die("pass --prompt, --prompt-file, or - for stdin")
+
+
+def load_pins():
+    path = FACTORY / "pins.json"
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def load_crew_config():
+    path = FACTORY / "config.json"
+    try:
+        return (json.loads(path.read_text()).get("crew") or {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def cost_cap_usd():
+    env = os.environ.get("FACTORY_CREW_COST_CAP_USD")
+    if env not in (None, ""):
+        try:
+            return float(env)
+        except ValueError:
+            die(f"invalid FACTORY_CREW_COST_CAP_USD={env!r}")
+    cap = load_crew_config().get("cost_cap_usd")
+    if cap in (None, ""):
+        return None
+    try:
+        return float(cap)
+    except (TypeError, ValueError):
+        die(f"invalid crew.cost_cap_usd={cap!r}")
+
+
+def job_crew_cost_so_far(job_id):
+    path = find_job_path(job_id)
+    if path is None:
+        return 0.0
+    try:
+        job = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return 0.0
+    total = 0.0
+    for sess in job.get("crew_sessions") or []:
+        if sess.get("cost_usd") is not None:
+            total += float(sess["cost_usd"])
+    if job.get("cost_usd"):
+        # Prefer stamped session sum when present; else job sync total.
+        return total or float(job["cost_usd"])
+    return total
+
+
+def enforce_cost_cap(job_id):
+    cap = cost_cap_usd()
+    if cap is None:
+        return
+    spent = job_crew_cost_so_far(job_id)
+    if spent >= cap:
+        die(f"cost cap ${cap:.2f} reached for {job_id} (spent ${spent:.4f})", 6)
+
+
+def pin_status():
+    pins = load_pins()
+    out = {"pins": pins, "observed": {}, "ok": True, "warnings": []}
+    want_crew = ((pins.get("kirocrew") or {}).get("version") or "").strip()
+    want_acp = ((pins.get("claude_agent_acp") or {}).get("version") or "").strip()
+    try:
+        proc = subprocess.run(
+            ["kirocrew", "--version"], capture_output=True, text=True, timeout=10)
+        observed = (proc.stdout or proc.stderr or "").strip()
+        out["observed"]["kirocrew"] = observed
+        if want_crew and want_crew not in observed and proc.returncode == 0:
+            out["warnings"].append(f"kirocrew pin {want_crew} not in `{observed}`")
+            out["ok"] = False
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        out["observed"]["kirocrew"] = None
+        out["warnings"].append(f"kirocrew not runnable: {e}")
+        if transport() != "mock":
+            out["ok"] = False
+    try:
+        proc = subprocess.run(
+            ["npm", "ls", "-g", "--depth=0", "@agentclientprotocol/claude-agent-acp"],
+            capture_output=True, text=True, timeout=20)
+        text = proc.stdout or ""
+        out["observed"]["claude_agent_acp"] = text.strip()[-200:]
+        if want_acp and want_acp not in text:
+            out["warnings"].append(
+                f"claude-agent-acp pin {want_acp} not installed globally "
+                f"(npm i -g @agentclientprotocol/claude-agent-acp@{want_acp})")
+            out["ok"] = False
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        out["observed"]["claude_agent_acp"] = None
+        out["warnings"].append(f"npm ls failed: {e}")
+    return out
+
+
+def cmd_doctor(_args):
+    home = Path(os.environ.get("KIROCREW_HOME", DEFAULT_HOME))
+    info = {
+        "kirocrew_home": str(home),
+        "port": gateway_port(),
+        "base_url": base_url(),
+        "transport": transport(),
+        "telemetry": "disabled (factory expectation)",
+        "auth": "FACTORY_CREW_TOKEN or kirocrew token --bearer",
+        "pins": pin_status(),
+        "cost_cap_usd": cost_cap_usd(),
+        "gateway": None,
+        "ok": False,
+    }
+    if transport() == "mock":
+        info["gateway"] = "mock"
+        info["ok"] = True
+        # Pins are advisory under mock CI.
+        info["pins"]["ok"] = True
+        info["pins"]["warnings"] = []
+        print(json.dumps(info, indent=2))
+        return
+    # Prefer official CLI (handles local-secret mint); fall back to HTTP.
+    try:
+        proc = subprocess.run(
+            ["kirocrew", "status", "--port", str(gateway_port())],
+            capture_output=True, text=True, timeout=15,
+            env={**os.environ, "KIROCREW_HOME": os.environ.get("KIROCREW_HOME", str(DEFAULT_HOME))},
+        )
+        if proc.returncode == 0:
+            info["gateway"] = {"cli_status": proc.stdout.strip()}
+            info["ok"] = bool(info["pins"].get("ok", True))
+            print(json.dumps(info, indent=2))
+            if not info["ok"]:
+                sys.exit(2)
+            return
+        info["gateway_cli_error"] = (proc.stderr or proc.stdout)[:400]
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        info["gateway_cli_error"] = str(e)
+    try:
+        status = http_json("GET", "/api/status", timeout=5)
+        info["gateway"] = status
+        info["ok"] = bool(info["pins"].get("ok", True))
+    except SystemExit:
+        info["gateway"] = "unreachable"
+        print(json.dumps(info, indent=2))
+        sys.exit(2)
+    print(json.dumps(info, indent=2))
+    if not info["ok"]:
+        sys.exit(2)
+
+
+def start_session(agent, prompt, job, title=None, cwd=None):
+    if "Job folder:" not in prompt:
+        print("crew-session: warning: prompt missing 'Job folder:' — cost attribution may degrade",
+              file=sys.stderr)
+    enforce_cost_cap(job)
+    t = transport()
+    if t == "mock":
+        return mock_start(agent, prompt, job, title, cwd)
+    if t == "cli":
+        return cli_start(agent, prompt, job, title, cwd)
+    if t == "http":
+        return http_start(agent, prompt, job, title, cwd)
+    die(f"unknown FACTORY_CREW_TRANSPORT={t}")
+
+
+def wait_session(session_id, timeout=900, poll=2, artifact=None):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        if session_id.startswith("cli-"):
+            payload = headless_poll(session_id)
+            state = payload.get("state")
+            last = payload
+        elif session_id.startswith("mock-") or transport() == "mock":
+            last = mock_load(session_id)
+            state = last.get("state", "idle")
+            payload = {
+                "session_id": session_id,
+                "state": state,
+                "agent": last.get("agent"),
+                "job": last.get("job"),
+                "cost_usd": last.get("cost_usd"),
+                "cost_degraded": last.get("cost_degraded", last.get("cost_usd") is None),
+                "transcript_path": last.get("transcript_path"),
+                "result": last.get("result"),
+            }
+        else:
+            payload = http_status(session_id)
+            payload["cost_degraded"] = payload.get("cost_usd") is None
+            state = payload.get("state")
+            last = payload
+        if state in {"idle", "failed", "error", "done"}:
+            if artifact:
+                Path(artifact).write_text(json.dumps(payload, indent=2))
+            return payload
+        time.sleep(poll)
+    die(f"timeout after {timeout}s waiting for {session_id} (last={last})", 4)
+
+
+def cmd_start(args):
+    out = start_session(args.agent, read_prompt(args), args.job, args.title, args.cwd)
+    print(json.dumps(out, indent=2))
+
+
+def cmd_status(args):
+    if args.session_id.startswith("cli-"):
+        out = headless_poll(args.session_id)
+    elif args.session_id.startswith("mock-") or transport() == "mock":
+        rec = mock_load(args.session_id)
+        out = {
+            "session_id": args.session_id,
+            "state": rec.get("state", "idle"),
+            "agent": rec.get("agent"),
+            "job": rec.get("job"),
+            "cost_usd": rec.get("cost_usd"),
+            "cost_degraded": rec.get("cost_degraded", rec.get("cost_usd") is None),
+            "transcript_path": rec.get("transcript_path"),
+            "result": rec.get("result"),
+        }
+    else:
+        out = http_status(args.session_id)
+        out["cost_degraded"] = out.get("cost_usd") is None
+    print(json.dumps(out, indent=2))
+
+
+def cmd_wait(args):
+    payload = wait_session(args.session_id, args.timeout, args.poll, args.artifact)
+    print(json.dumps(payload, indent=2))
+    if payload.get("state") in {"failed", "error"}:
+        sys.exit(3)
+
+
+def find_job_path(job_id):
+    job_path = JOBS / job_id / "job.json"
+    if job_path.exists():
+        return job_path
+    for candidate in JOBS.glob("*/job.json"):
+        try:
+            if json.loads(candidate.read_text()).get("id") == job_id:
+                return candidate
+        except (OSError, json.JSONDecodeError):
+            continue
+    return None
+
+
+def stamp_job(job_id, session_id, agent, transcript=None, cost_usd=None):
+    job_path = find_job_path(job_id)
+    if job_path is None:
+        die(f"no job.json for {job_id}")
+    if session_id.startswith("cli-"):
+        meta_path = mock_dir() / f"{session_id}.json"
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text())
+            transcript = transcript or meta.get("transcript_path")
+            if cost_usd is None:
+                cost_usd = meta.get("cost_usd")
+    if transcript and cost_usd is None:
+        cost_usd, _ = crew_cost_from_transcript(transcript)
+    with job_path.open("r+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        job = json.load(f)
+        sessions = job.setdefault("crew_sessions", [])
+        entry = {
+            "session_id": session_id,
+            "agent_id": agent,
+            "ts": now(),
+        }
+        if transcript:
+            entry["transcript_path"] = transcript
+        if cost_usd is not None:
+            entry["cost_usd"] = float(cost_usd)
+        sessions.append(entry)
+        job["crew_session_id"] = session_id
+        job["crew_agent_id"] = agent
+        if transcript:
+            job["crew_transcript_path"] = transcript
+        # Flag soft breach after stamp (start already hard-refuses at/over cap).
+        cap = cost_cap_usd()
+        spent = 0.0
+        for sess in sessions:
+            if sess.get("cost_usd") is not None:
+                spent += float(sess["cost_usd"])
+        if cap is not None and spent >= cap:
+            job["cost_cap_exceeded"] = True
+            job["cost_cap_usd"] = cap
+            print(f"crew-session: warning: job {job_id} at/over cost cap ${cap:.2f} (spent ${spent:.4f})",
+                  file=sys.stderr)
+        tmp = job_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(job, indent=2) + "\n")
+        tmp.replace(job_path)
+    return {
+        "job": job_id,
+        "crew_session_id": session_id,
+        "agent_id": agent,
+        "transcript_path": transcript,
+        "cost_usd": cost_usd,
+        "cost_degraded": cost_usd is None,
+    }
+
+
+def cmd_stamp(args):
+    """Stamp crew_session_id + agent_id onto job.json (session metadata only)."""
+    print(json.dumps(stamp_job(args.job, args.session, args.agent, args.transcript, args.cost), indent=2))
+
+
+def cmd_run(args):
+    """start → wait → stamp (when job.json exists). Preferred skill/eval entrypoint."""
+    started = start_session(args.agent, read_prompt(args), args.job, args.title, args.cwd)
+    sid = started["session_id"]
+    waited = wait_session(sid, args.timeout, args.poll, args.artifact)
+    stamped = None
+    if find_job_path(args.job) is not None:
+        stamped = stamp_job(
+            args.job, sid, args.agent,
+            transcript=waited.get("transcript_path"),
+            cost_usd=waited.get("cost_usd"),
+        )
+    out = {"start": started, "wait": waited, "stamp": stamped}
+    print(json.dumps(out, indent=2))
+    if waited.get("state") in {"failed", "error"}:
+        sys.exit(3)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="crew-session")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("doctor")
+    d.set_defaults(func=cmd_doctor)
+
+    s = sub.add_parser("start")
+    s.add_argument("--agent", required=True)
+    s.add_argument("--job", required=True)
+    s.add_argument("--title")
+    s.add_argument("--cwd")
+    s.add_argument("--prompt")
+    s.add_argument("--prompt-file")
+    s.set_defaults(func=cmd_start)
+
+    w = sub.add_parser("wait")
+    w.add_argument("session_id")
+    w.add_argument("--timeout", type=float, default=900)
+    w.add_argument("--poll", type=float, default=2)
+    w.add_argument("--artifact")
+    w.set_defaults(func=cmd_wait)
+
+    st = sub.add_parser("status")
+    st.add_argument("session_id")
+    st.set_defaults(func=cmd_status)
+
+    sm = sub.add_parser("stamp")
+    sm.add_argument("--job", required=True)
+    sm.add_argument("--session", required=True)
+    sm.add_argument("--agent", required=True)
+    sm.add_argument("--transcript", help="Crew session jsonl path (optional; read from wait meta)")
+    sm.add_argument("--cost", type=float, help="USD cost override (optional)")
+    sm.set_defaults(func=cmd_stamp)
+
+    r = sub.add_parser("run", help="start + wait + stamp (skill/eval one-shot)")
+    r.add_argument("--agent", required=True)
+    r.add_argument("--job", required=True)
+    r.add_argument("--title")
+    r.add_argument("--cwd")
+    r.add_argument("--prompt")
+    r.add_argument("--prompt-file")
+    r.add_argument("--timeout", type=float, default=900)
+    r.add_argument("--poll", type=float, default=2)
+    r.add_argument("--artifact")
+    r.set_defaults(func=cmd_run)
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

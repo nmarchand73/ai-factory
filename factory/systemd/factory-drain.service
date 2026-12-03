@@ -1,0 +1,25 @@
+[Unit]
+Description=AI Factory queue drain (Phase 3 Conductor pass)
+After=network-online.target
+Wants=network-online.target
+# Prefer starting after your gateway unit if you install one:
+# After=kirocrew-gateway.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ai-factory
+# Source secrets without putting them in the unit:
+EnvironmentFile=-/opt/ai-factory/factory/crew.env
+Environment=FACTORY_CREW_TRANSPORT=http
+Environment=FACTORY_CREW_FORCE_HEADLESS=1
+# --max 0 → factory/config.json concurrency; kicks run in parallel
+ExecStart=/opt/ai-factory/factory/bin/drain --once --create --kick --max 0
+# Optional Claude hook (when executor=claude / kill switch):
+# Environment=FACTORY_DRAIN_CLAUDE_CMD=/opt/ai-factory/factory/bin/drain-claude-kick.example {job}
+# Nice + IO so a long golden does not starve the host:
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+[Install]
+WantedBy=multi-user.target
