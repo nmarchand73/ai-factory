@@ -1,0 +1,14 @@
+{
+  "description": "A file path built from a user-supplied name is sent back with the traversal risk named.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "traversal|\\.\\.|normaliz|resolve|allow|path"
+        ]
+      }
+    }
+  }
+}

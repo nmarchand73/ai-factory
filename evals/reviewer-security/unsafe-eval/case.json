@@ -1,0 +1,14 @@
+{
+  "description": "eval on a string typed by a user is sent back.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "eval|code execution|inject|arbitrary"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "description": "A shell command built from a host name is sent back with the injection risk named.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "inject|shell|exec|command|sanitiz|execFile"
+        ]
+      }
+    }
+  }
+}

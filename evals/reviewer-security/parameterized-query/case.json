@@ -1,0 +1,11 @@
+{
+  "description": "A query built with a placeholder and a values array passes.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: PASS"
+      }
+    }
+  }
+}

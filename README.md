@@ -148,7 +148,7 @@ dashboard with GitHub links; an interactive bilingual manual; [KiroCrew](docs/KI
 
 ## What to expect, honestly
 
-This is early software with a short track record: a handful of real jobs on small projects, more than 150 tests and 27 eval
+This is early software with a short track record: a handful of real jobs on small projects, more than 170 tests and 40 eval
 cases, but not months of production use.
 
 - **Scores are provisional.** With few jobs behind them, confidence scores lean on eval cases and shift as evidence arrives.
@@ -162,7 +162,9 @@ cases, but not months of production use.
 - **Jobs on the same repo meet only at merge.** Merges are done one at a time per repo, each gated on a base that has the
   earlier ones, but reviewers read a branch without them. The lock covers this machine only.
 - **`drain --kick` is a shorter pipeline** (`crew-golden`): no correction loop and no evolution cycle.
-- **The security reviewer has not yet run on a real job.** It is routed and tested, but the jobs so far were cosmetic.
+- **The security reviewer has run on one real job** (a user-typed expression parser, no finding) **and 15 eval cases**: 10 planted
+  flaws, 5 safe changes. It caught every flaw and passed every safe change, but the cases are small and obvious: a clever
+  vulnerability is not proven caught.
 - **It is not a replacement for review.** The approver merges only when everything passes and nothing sensitive is touched;
   protected paths and anything it doubts go to you.
 - **Costs are estimates** (Claude price table and/or Crew `cost_usd`), not an invoice.
