@@ -50,7 +50,7 @@ This repo holds the factory, not the projects' code: projects are declared in `f
 
 ## Definition of Done doc
 A change is done only when all that applies holds:
-1. The pipeline source `docs/diagrams/pipeline.mmd` shows any new agent, loop or return path, and `docs/diagrams/render.sh` has been run.
+1. The pipeline diagram (the `<svg>` of the manual's simulator, which `docs/img/pipeline.png` is rendered from) and the other sources in `docs/diagrams/*.mmd` show any new agent, loop or return path, and `docs/diagrams/render.sh` has been run.
 2. `docs/diagrams/generate.py` has been run (agent tables, criteria tables); never edit a `gen:` block by hand. A new agent gets an entry in `docs/diagrams/agents.json`, a new criterion string one in `criteria.fr.json`.
 3. README (stages, limitations), this file (commands, ownership, rules) and `docs/manuel-factory.html` in English and French are updated; the manual says what a green gate guarantees.
 4. `docs/EVALS.md` is regenerated with `factory/bin/eval docs`.

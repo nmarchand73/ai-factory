@@ -4,6 +4,19 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### The README's pipeline picture is the manual's diagram
+
+**What changes.** `docs/img/pipeline.png` is now a screenshot of the `<svg>` in the manual's simulator
+(`docs/diagrams/render_pipeline.py`, run by `render.sh`), not a Mermaid drawing. `docs/diagrams/pipeline.mmd` is gone: one
+source for the diagram. `docs/img/diagrams.json` records the hash of that SVG; `tests/test_docs.py` fails when the SVG
+changes without a new render, or when a reviewer's model in the picture differs from the one the factory runs.
+
+**Why.** The Mermaid picture was long, vertical and hard to read; the manual's diagram is what people look at.
+
+**Remaining risk.** The model labels in the SVG are typed by hand and only checked by that test. The picture shows the
+main path: the evolution loop stays in `evolution-loop.png`, and the gate's new evidence (fail-to-pass, flaky, coverage)
+is not drawn. The SVG has two small overlaps (a note crossing the spawn arrow, the CHANGES label crossing its loop).
+
 ### The security reviewer, validated with evals (phase 8)
 
 **What changes.** 13 new eval cases for `reviewer-security` (15 with the 2 existing): planted command injection, path
