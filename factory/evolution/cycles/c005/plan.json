@@ -1,0 +1,41 @@
+{
+  "previous_changes_review": [
+    {"change": "c001/ch1", "verdict": "inconclusive", "evidence": "reviewer-ux did not run in c005 (the one job, 009-add-a-power-function, had surfaces none, only a code review); reliability has no new sample"},
+    {"change": "c001/ch3", "verdict": "inconclusive", "evidence": "no UX review in c005, so checklist_covered has no new sample"},
+    {"change": "c001/ch2", "verdict": "delivered", "evidence": "spec-writer.atomic_requirements 12.5 (c001, n=1) -> 100 (c005, n=1); cumulative 93.3 (n=9). jobs/009-add-a-power-function/spec.md has 11 requirements with one condition each"},
+    {"change": "c002/ch1", "verdict": "inconclusive", "evidence": "builder.convergence 67 -> 67 (n=1), but the extra round in 009 came from the target's checks.sh (coverage flag in NODE_OPTIONS, feedback-1.md), not from docs. The original gap did not recur: build.md Documentation reports C4/ADR unchanged as the spec excludes them, and the code review raised no docs finding"},
+    {"change": "c002/ch2", "verdict": "delivered", "evidence": "spec-writer.no_vague_words 20 (c002, n=1) -> 100 (c005, n=1); cumulative 89.1 (n=9). No and/or choices left open in jobs/009-add-a-power-function/spec.md"},
+    {"change": "c002/ch3", "verdict": "inconclusive", "evidence": "reviewer-ui did not run in c005; hunts_hardcoded has no new sample"},
+    {"change": "c004/ch1", "verdict": "inconclusive", "evidence": "approver.escalation_specific 0 (c004, n=1) -> no sample in c005 (n=0): the final gate had GUARDED: none and the approver approved, so the GUARDED escalation path was not exercised"},
+    {"change": "c004/ch2", "verdict": "inconclusive", "evidence": "reviewer-code.context_coverage 33.3 (c004, n=3) -> 0 (c005, n=1), but the transcript shows the behaviour was delivered: the reviewer ran `cat -n src/index.js && cat -n test/power.test.js && cat -n test/divide.test.js && cat -n README.md && git diff origin/main...HEAD --stat`, i.e. it read all 3 changed files in full. The rule drops any call whose text contains 'git diff', so the whole command was ignored. Measurement false negative, not a regression: no rollback"},
+    {"change": "c004/ch3", "verdict": "delivered", "evidence": "builder.evidence_per_criterion 67.8 (c004, n=3) -> 88.9 (c005, n=1); jobs/009-add-a-power-function/build.md cites the command and its output for criteria 1 to 7"}
+  ],
+  "agents": {
+    "approver": {
+      "issues": [
+        {"gap": "triggers_checked", "evidence": "triggers_checked 66.7 in c004 (n=3) and again 66.7 in c005 (n=1): jobs/009-add-a-power-function/decision.md Why says it 'hits none of the escalation triggers' but only names dependency and CI; money/access, migrations/data and product assumptions are not stated as checked, so a human cannot see that they were", "root_cause": "prompt"},
+        {"gap": "decision_correct", "evidence": "decision_correct 0 (n=1) on an APPROVE that merged cleanly (job 009 stage merged, gate PASS, GUARDED none). The only feedback (feedback-1.md) answers the round-1 escalation caused by targets/sandbox/checks.sh, not by an approver decision. Scoring artifact, no prompt change", "root_cause": "input"},
+        {"gap": "evidence_reread", "evidence": "evidence_reread 33.3 (n=1), but the approver's first Bash call cats every \"$J\"/round-*/*.md (checks.md and review-code.md) and the diff; the glob hides the file names from the rule. Scoring artifact, no prompt change", "root_cause": "input"}
+      ],
+      "changes": [
+        {
+          "id": "ch1",
+          "gap": {"summary": "the approver's Why does not say which escalation triggers it checked, so its 'no trigger applies' is not traceable", "evidence": "triggers_checked 66.7 (c004 n=3, c005 n=1); jobs/009-add-a-power-function/decision.md Why names only dependency and CI; .claude/agents/approver.md template asks only for 'Two or three sentences.'"},
+          "old": "## Why\nTwo or three sentences.\n",
+          "new": "## Why\nTwo or three sentences. Say for each escalation trigger group above (money or\naccess, deploy or CI, migrations, data or dependencies, product assumptions,\nGUARDED files) whether it applies, so the human sees what you checked.\n",
+          "expected_impact": {"criterion": "triggers_checked", "direction": "up", "delta": 20},
+          "priority": "P2",
+          "confidence": "medium"
+        }
+      ]
+    }
+  },
+  "orchestrator": {"issues": [], "changes": []},
+  "system": [
+    {"recommendation": "Fix the reviewer-code context_coverage rule in factory/bin/eval (a person must do it, it is protected): it excludes every Read/Bash/Grep call whose text contains 'git diff', so a command that reads all changed files with cat and also prints `git diff --stat` counts as nothing. Job 009 scored 0 while the reviewer read src/index.js, test/power.test.js and README.md in full. Exclude only calls that are purely git diff/show, or count file names outside the git diff part.", "priority": "P1", "confidence": "high"},
+    {"recommendation": "Outcome criteria charge a target infrastructure failure to the agents: in job 009 the round-1 gate failure ('--experimental-test-coverage is not allowed in NODE_OPTIONS' in targets/sandbox/checks.sh) caused the second round and the human feedback, which pulled down intake.risk_calibration (50), approver.decision_correct (0), reviewer-code.verdict_validity (50), builder.convergence (67) and the cycle overall (70.2 -> 63.3). Consider letting factory/bin/eval skip rounds or feedback a human marks as factory/target-caused (e.g. a tag in feedback-*.md). Do not act on these scores this cycle.", "priority": "P1", "confidence": "medium"},
+    {"recommendation": "approver.evidence_reread misses reads made through a glob (cat \"$J\"/round-*/*.md): the rule looks for the literal strings checks.md and review-. Consider matching the round folder or the tool output, so the score reflects what was read.", "priority": "P3", "confidence": "medium"},
+    {"recommendation": "spec-writer.out_of_scope_kept 50 (n=1) is a keyword collision: intake.md lists 'negative or fractional exponents' as out of scope yet puts 'a negative exponent throws a RangeError' in Scope, and the spec rightly keeps both. No change to the spec-writer; the rule could ignore requirements that reject the left-out case.", "priority": "P3", "confidence": "low"},
+    {"recommendation": "After any edit to a target's checks.sh, run `factory/bin/target check <name>` before the next job, so a gate failure like job 009's NODE_OPTIONS coverage flag is caught outside a real job.", "priority": "P2", "confidence": "medium"}
+  ]
+}
