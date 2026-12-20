@@ -255,8 +255,14 @@ Everything is run from the repo root. Scripts print their usage with no argument
 | `unlock-live-e2e.command` | Terminal one-shot: `gh`, doctor, policy probe, drain |
 | `scale-lifecycle prep\|create\|wire\|issues\|status\|links\|serve\|serve-stop\|demo\|pull\|decom\|up` | the multi-project scale test ([KIROCREW_SCALE.md](docs/KIROCREW_SCALE.md)) |
 
-Factory dashboard: `cd factory && python3 -m http.server 8000 --bind 127.0.0.1`, then <http://localhost:8000/dashboard.html>.  
-Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
+### Dashboards
+
+| | Start | Open | Shows |
+|---|---|---|---|
+| Factory | `cd factory && python3 -m http.server 8000 --bind 127.0.0.1` | <http://localhost:8000/dashboard.html> | jobs and PRs per project, agent confidence, evolution board, factory health. Reads files under `factory/` only; works with either executor, no gateway needed. |
+| Crew | `kirocrew gateway --port 5477 --approval reads --no-crons` | <http://localhost:5477> (sign-in with `kirocrew token`) | live agent turns. Only with `FACTORY_EXECUTOR=crew`; see [KIROCREW.md](docs/KIROCREW.md). |
+
+`--bind 127.0.0.1` keeps the factory dashboard reachable from this machine only. Stop it with Ctrl-C.
 
 ## Documentation
 
