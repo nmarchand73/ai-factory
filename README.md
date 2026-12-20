@@ -172,24 +172,90 @@ cases, but not months of production use.
 
 ## Commands
 
+Everything is run from the repo root. Scripts print their usage with no argument or `--help`.
+`<job>` is a job id (`004-dark-mode`), `<project>#<issue>` or a bare issue number when there is one project.
+
+### In a Claude Code session: `/factory`
+
 | | |
 |---|---|
-| `/factory run [<project>[#<n>]]` | build the queued issues, `concurrency` at a time |
-| `/factory health` · `scores` | KPIs and agent confidence |
-| `/factory eval [<agent>]` | replay an agent's eval cases and score them |
-| `/factory retro` · `evolve` | improvement plan, approved change by change; roll back a skill version |
-| `factory/bin/target archive <name>` | stop building a project and hide it on the dashboard |
-| `factory/bin/job summary` | jobs and their cost per project, step and agent |
-| `factory/bin/crew-session doctor` · `run` | Crew gateway check and one-shot stage agent (start+wait+stamp) |
-| `factory/bin/crew-golden <job-id>` | sandbox golden path under Crew through gate → merge |
-| `factory/bin/crew-health` · `--notify` | gateway / stuck jobs / disk / cost-cap alerts (optional Slack) |
-| `factory/bin/crew-backup` | backup / restore `jobs`, `evolution`, Crew home (caches excluded) |
-| `factory/bin/crew-policy-smoke` | deny/allow checks for `factory/crew-policy.json` |
-| `factory/bin/crew-policy-live-probe` | live intake deny of `execute_bash` (run in Terminal) |
-| `factory/bin/drain --plan` · `--once` | queue drain / thin Conductor (`job.json` sole ledger) |
-| `factory/bin/unlock-live-e2e.command` | Terminal one-shot: gh + doctor + policy probe + drain |
+| `/factory run` | build every queued issue of every project, `concurrency` at a time; resumes stopped jobs |
+| `/factory run <project>` | the same, for one project |
+| `/factory run <project>#<n>` | build one issue now |
+| `/factory <anything>` | talk to the factory: ask about a job, give feedback on an escalated one, file a feature |
+| `/factory health` | KPIs: speed, quality, cost, vitality, stuck jobs |
+| `/factory scores` | the confidence score of every agent |
+| `/factory eval [<agent> [<case>]]` | replay eval cases and score them (costs tokens) |
+| `/factory retro [<cycle>]` | run the retrospective of a cycle and review its plan, change by change |
+| `/factory evolve [rollback <skill> <version>]` | evolution status; restore an earlier version of a skill |
 
-Factory dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/dashboard.html>.  
+### Jobs and the pipeline (`factory/bin/`)
+
+| | |
+|---|---|
+| `job queue [<project>]` | what `/factory run` would do with each labeled issue |
+| `job create <project> <issue>` | open a job for a `factory` issue; prints its id |
+| `job advance <job> <stage>` | move a job to a stage, or refuse and say why |
+| `job merge <job>` | after APPROVE: sync with the base, gate again, merge the PR (never merges unreviewed commits or changed tests) |
+| `job feedback <job>` | send an escalated job back to the builder, your words on stdin |
+| `job reject <job>` | close a `needs-info` or `needs-human` job, your reason on stdin |
+| `job agents <job> <json>` · `job sync <job>` | record the routed agents (used by `route`) · refresh reviews, gate and cost from the job's files |
+| `job summary [<job>...]` | jobs with PR, cost and time; cost per project, step and agent |
+| `route <job> [--diff]` | pick reviewers from risk and surfaces; `--diff` adds the security reviewer from the code |
+| `gate <job>` · `gate <job> --merge` | run the project's `checks.sh` on the commit: JUnit by level, fail-to-pass, flaky, diff coverage, guarded tests; writes `round-N/checks.md` (or `merge-checks.md`) |
+| `gate --hook` | the builder's stop hook: run the checks once on its last commit |
+| `executor [--target <p>\|--job <job>] [--json]` | which executor (`crew` or `claude`) a job uses, after kill switch, pin and canary |
+| `browse <url> [--mode text\|summary\|html\|shot] [--viewport WxH] [--out FILE] [--wait S] [--eval JS]` | read-only headless Chrome for the agents, when `agent-browser` is missing |
+
+### Projects
+
+| | |
+|---|---|
+| `target list` | projects, their repo and state |
+| `target add <name> <owner/repo> [--base B] [--merge merge\|squash\|rebase] [--protect GLOB ...]` | clone it, create the labels, scaffold `checks.sh` and `notes.md` |
+| `target check <name>` | prove it is ready: `gh` access, push right, base branch, merge method, a clean worktree passing `checks.sh` |
+| `target archive <name>` · `target unarchive <name>` | stop or resume building a project; its history stays |
+
+### Evals, health, evolution
+
+| | |
+|---|---|
+| `eval report [--json]` · `eval report --cycle <id> --json` | score every agent (writes `factory/evals/scores.json`) · the same over one cycle, writing nothing |
+| `eval score <agent>` | one agent, metric by metric |
+| `eval cases [<agent>]` | list the eval cases |
+| `eval prepare <agent> <case> [--run ID]` · `eval execute <run-dir>` · `eval check <run-dir>` | build a scratch case, run it under Crew, score the result |
+| `eval judge-prep --run-dir <dir>` · `--job <job> --agent <agent>` | the prompt for the eval-judge, on an eval run or on a real job |
+| `eval docs` | the criteria as Markdown (`docs/EVALS.md`, never edited by hand) |
+| `metrics write` · `metrics show` | compute `factory/metrics.json` · print the KPIs as text |
+| `evolve init` | register every skill at its current version and detect manual edits |
+| `evolve cycle start` · `cycle close [<id>]` · `cycle show [<id>]` | open, score and snapshot, or show a cycle |
+| `evolve plan check <id>` · `plan show <id>` | validate and render the retrospective's plan, print it |
+| `evolve decide <id> <change> approve\|reject [--reason T]` | decide one change; a rejection needs a reason |
+| `evolve apply <id> <change>` | deploy an approved change as a new version of its skill |
+| `evolve rollback <skill> <version> [--reason T]` | restore an earlier version as a new one |
+| `evolve measure <id>` · `trace <skill>` · `status` · `board` | compare changes with their expected effect · every version of a skill · open cycle and proposals · regenerate the dashboard's board |
+| `kiro-agents generate [--check]` · `kiro-agents map` | write (or check) `.kiro/agents/factory-*.json` from `.claude/agents/*.md` · print the field map |
+
+### KiroCrew executor and queue drain
+
+| | |
+|---|---|
+| `crew-session doctor` | check the Crew gateway |
+| `crew-session run --agent <id> --job <job> ...` | start a stage agent, wait for it and stamp the job |
+| `crew-session start` · `wait <id>` · `status <id>` · `stamp` | the same, one step at a time |
+| `crew-golden <job>` | the short pipeline under Crew: intake to merge, no correction loop or evolution cycle |
+| `crew-dry-run [<id>]` · `crew-smoke` | intake, spec-writer and builder only (no gate or PR) · a PONG round-trip |
+| `crew-health` · `crew-health --notify` | gateway, stuck jobs, disk and cost-cap report (exit 0 ok, 1 warn, 2 fail); optional Slack |
+| `crew-backup backup [--out DIR] [--full]` · `crew-backup restore <archive> [--dry-run]` | back up or restore `jobs`, `evolution`, config and the Crew home |
+| `crew-policy-smoke [--json]` | deny/allow checks of `factory/crew-policy.json` |
+| `crew-policy-live-probe` | live check that intake cannot run `execute_bash` (run in a Terminal) |
+| `drain --plan [--target <p>]` | JSON plan of what a drain would do |
+| `drain --once [--create] [--kick] [--max N] [--target <p>]` | create jobs and start stage runners; `--max 0` means `concurrency` |
+| `drain-claude-kick.example` | template for `FACTORY_DRAIN_CLAUDE_CMD`, the hook `drain --kick` uses with the claude executor |
+| `unlock-live-e2e.command` | Terminal one-shot: `gh`, doctor, policy probe, drain |
+| `scale-lifecycle prep\|create\|wire\|issues\|status\|links\|serve\|serve-stop\|demo\|pull\|decom\|up` | the multi-project scale test ([KIROCREW_SCALE.md](docs/KIROCREW_SCALE.md)) |
+
+Factory dashboard: `cd factory && python3 -m http.server 8000 --bind 127.0.0.1`, then <http://localhost:8000/dashboard.html>.  
 Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
 
 ## Documentation
