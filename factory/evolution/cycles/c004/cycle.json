@@ -1,8 +1,8 @@
 {
   "id": "c004",
-  "status": "open",
+  "status": "closed",
   "started": "2026-12-04T02:31:46Z",
-  "closed": null,
+  "closed": "2026-12-20T19:34:37Z",
   "skill_versions": {
     "agent:approver": "1.0",
     "agent:builder": "1.1",

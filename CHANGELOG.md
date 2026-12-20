@@ -4,6 +4,19 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### Retrospective c004 applied (approver 1.1, reviewer-code 1.1, builder 1.2)
+
+**What changes** (approved by you, one by one in the plan, applied with `evolve apply`)
+- `approver`: escalates a job whose `checks.md` lists `GUARDED` files, naming them and the question for the human.
+- `reviewer-code`: reads every changed file in full, not only the hunks.
+- `builder`: each acceptance criterion in `build.md` gets its own command and output.
+
+**Why.** Job 007 was approved despite a guarded test change; reviews of 006/007 read diffs only; 007's `build.md`
+restated criteria without evidence. Expected effects are in `factory/evolution/cycles/c004/plan.md`.
+
+**Remaining risk.** Measured only from the next cycle (`evolve measure`). The 11 eval cases of the three agents pass
+and the scores did not drop, but no real job has run with the new prompts yet. Revert: `evolve rollback <skill> <version>`.
+
 ### A refused merge keeps the approver's decision (fix)
 
 **What changes**

@@ -53,6 +53,10 @@ ESCALATE if any of them fails, or if the change:
   dependency;
 - rests on a spec Assumption that is really a product or business decision, such
   as pricing, public copy about the business, or what is free versus paid.
+- is listed under `GUARDED` in the final round's `checks.md` (it changes a test or
+  check script that judges it). `job merge` hands such a job to a person anyway, so
+  escalate yourself: under For the human, name each guarded file and ask whether its
+  change only adds tests for the new behaviour and weakens no existing assertion.
 
 Tailor these lists to the project: what must a human always see here?
 
