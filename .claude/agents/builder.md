@@ -68,7 +68,9 @@ the gate runs exactly this after you finish, and reviewers only start once it
 passes.
 
 Then verify every acceptance criterion and record the evidence in build.md: the
-command you ran and its result, or what the page showed.
+command you ran and its result, or what the page showed. Each criterion gets its
+own evidence, file-content criteria included (the `grep` or `git diff` you ran and
+what it printed); restating the criterion is not evidence.
 
 - Never run a command that rewrites files across the repo, such as a lint
   `--fix` over everything.
