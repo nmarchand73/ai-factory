@@ -18,7 +18,8 @@ This repo holds the factory, not the projects' code: projects are declared in `f
 - A target's checks live in `targets/<name>/checks.sh` (non-interactive, never rewrites files). The gate runs it in a fresh
   worktree of the commit with a clean environment and an empty HOME (`gate.pass_env` adds variables), so it installs what it
   needs; it may write JUnit files into `$FACTORY_JUNIT_DIR`. A change to `gate.guarded_paths` (plus the target's
-  `guarded_paths`) is listed as `GUARDED` and `job merge` hands the job to a person.
+  `guarded_paths`) is listed as `GUARDED` and `job merge` hands the job to a person. Every refusal by `job merge` goes in
+  `merge-refusal.md` (posted on the PR): `decision.md` is the approver's and the script never rewrites it.
 - The dashboard only reads files under `factory/`: `config.json`, `jobs/<id>/job.json` and its round files, and
   `jobs/_orchestration.json`, `evals/scores.json`, `evolution/board.json` and `metrics.json`. A new field in `job.json` is written by `factory/bin/job` and read by `factory/dashboard.html`.
 - Costs come from Claude Code's transcripts (`cost_breakdown` in `factory/bin/job`); a model without a price in

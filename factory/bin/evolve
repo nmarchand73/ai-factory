@@ -304,9 +304,10 @@ def cmd_cycle_close(cid, force=False):
     overall = mean([a["confidence"] for a in agents.values()])
     feedback = []
     for d, j in jobs:
-        for name in sorted(p.name for p in d.glob("feedback-*.md")) + ["rejection.md", "decision.md"]:
+        for name in sorted(p.name for p in d.glob("feedback-*.md")) + ["rejection.md", "merge-refusal.md", "decision.md"]:
             text = read(d / name)
-            if text and (name != "decision.md" or text.startswith("ESCALATE")):
+            # an approver's APPROVE is feedback only when `job merge` then refused the job: the retrospective reads both
+            if text and (name != "decision.md" or text.startswith("ESCALATE") or (d / "merge-refusal.md").exists()):
                 feedback.append({"job": j["id"], "file": f"jobs/{j['id']}/{name}", "text": text.strip()})
     state = changes_state()
     pending = [{"key": k, "skill": c["skill"], "expected_impact": c.get("expected_impact"), "gap": c.get("gap"),
