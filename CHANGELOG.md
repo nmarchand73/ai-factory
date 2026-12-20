@@ -4,6 +4,19 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### A refused merge keeps the approver's decision (fix)
+
+**What changes**
+- When `job merge` refuses an approved job (guarded tests, branch changed since the review, conflict, red gate, merge
+  failure), it writes `merge-refusal.md` and posts it on the PR. `decision.md` is no longer overwritten with `ESCALATE`.
+- The file is removed when the job goes back to the builder after feedback. The dashboard lists it after `decision.md`.
+
+**Why.** Job 007 lost the approver's own decision, and the approver was scored on the script's text (retrospective c004).
+
+**Remaining risk.** The retrospective's input (`evolve cycle close`) still reads only `decision.md`, so it does not see
+the refusal text: add `merge-refusal.md` to that list in `factory/bin/evolve` (protected, needs your consent). Escalations
+by the script before the approver (builder blocked, last round failed) still write `decision.md`.
+
 ### Gate v2, first part (phase 1a)
 
 **What changes**

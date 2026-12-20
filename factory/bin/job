@@ -580,6 +580,12 @@ def escalate(job, why):
     (job_dir(job["id"]) / "decision.md").write_text(f"ESCALATE\n\n## Why\n{why}\n")
 
 
+def refuse_merge(job, why):
+    """`job merge` refuses a job the approver approved. Its reason goes in merge-refusal.md: decision.md stays
+    the approver's own, so the human reads both and the approver is judged on what it wrote."""
+    (job_dir(job["id"]) / "merge-refusal.md").write_text(f"ESCALATE\n\n## Why\n{why}\n")
+
+
 def git(job, *args, check=True):
     return run(["git", *args], cwd=job["worktree"], check=check)
 
@@ -726,10 +732,12 @@ def advance(job, stage):
                 "use `job feedback` to send a job back to the builder")
         job["round_limit"] = job["round"] + CONFIG["max_rounds"]
         next_round(job)
+        (d / "merge-refusal.md").unlink(missing_ok=True)
         label("issue", job["issue"], remove=LABELS["needs_human"])
 
     if stage == "needs-human":
-        body = f"### Factory: needs a human\n\n{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}"
+        src = d / "merge-refusal.md" if old == "merging" and (d / "merge-refusal.md").exists() else d / "decision.md"
+        body = f"### Factory: needs a human\n\n{src.read_text().split(chr(10), 1)[1].strip()}"
         if job["pr"]:
             if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
                 gh("pr", "ready", str(job["pr"]))
@@ -912,7 +920,7 @@ def cmd_merge(job):
         return
 
     def fail(why):
-        escalate(job, why)
+        refuse_merge(job, why)
         save(advance(sync(job), "needs-human"))
         print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
 

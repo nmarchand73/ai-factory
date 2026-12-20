@@ -154,7 +154,8 @@ cases, but not months of production use.
 - **Scores are provisional.** With few jobs behind them, confidence scores lean on eval cases and shift as evidence arrives.
   Some graders were wrong (we fixed several after the first retrospective): treat a score as a signal to look, not a verdict.
 - **A green gate only means `checks.sh` passed** on the committed code. A branch that changes existing tests or check
-  scripts (`gate.guarded_paths`) is not merged by the factory: a person merges it. A new test can still be empty, and there
+  scripts (`gate.guarded_paths`) is not merged by the factory: a person merges it (the reason is in `merge-refusal.md`; the
+  approver's `decision.md` is kept). A new test can still be empty, and there
   is no lint, integration, browser or coverage step unless your `checks.sh` has one. The gate is not a sandbox.
 - **Jobs on the same repo meet only at merge.** Merges are done one at a time per repo, each gated on a base that has the
   earlier ones, but reviewers read a branch without them. The lock covers this machine only.

@@ -444,6 +444,24 @@ class Factory(unittest.TestCase):
         (d / "decision.md").write_text("APPROVE\n")
         return job_id, d
 
+    def assertRefusalKeepsDecision(self, job_id, d, reason):
+        """A refusal by `job merge` is its own file: the approver's decision.md is left as written."""
+        self.assertEqual((d / "decision.md").read_text(), "APPROVE\n")
+        refusal = (d / "merge-refusal.md").read_text()
+        self.assertTrue(refusal.startswith("ESCALATE\n"))
+        self.assertIn(reason, refusal)
+        job = self.job_json(job_id)
+        comments = self.gh_state()["prs"][f"me/{job['target']}"][str(job["pr"])]["comments"]
+        self.assertTrue(any(reason in c and "needs a human" in c for c in comments), comments)
+
+    def test_feedback_on_a_refused_merge_clears_the_refusal(self):
+        job_id, d = self.to_approved(path="test/existing.txt", text="assert nothing\n")
+        self.bin("job", "merge", job_id)
+        self.assertTrue((d / "merge-refusal.md").exists())
+        self.bin("job", "feedback", job_id, stdin="fine, but split the test change\n")
+        self.assertFalse((d / "merge-refusal.md").exists())
+        self.assertEqual((d / "decision.md").read_text(), "APPROVE\n")
+
     def merge_calls(self):
         return [c for c in self.gh_state()["calls"] if c[:2] == ["pr", "merge"]]
 
@@ -463,7 +481,7 @@ class Factory(unittest.TestCase):
         self.assertIn("needs-human", self.bin("job", "merge", job_id).stdout)
         self.assertEqual(self.job_json(job_id)["stage"], "needs-human")
         self.assertEqual(self.merge_calls(), [])
-        self.assertIn("changed since the review", (d / "decision.md").read_text())
+        self.assertRefusalKeepsDecision(job_id, d, "changed since the review")
 
     def test_merge_syncs_a_moved_main_and_pins_the_head_it_merges(self):
         job_id, _ = self.to_approved()
@@ -591,7 +609,7 @@ class Factory(unittest.TestCase):
         self.assertIn("GUARDED: test/existing.txt", (d / "round-1" / "checks.md").read_text())
         self.assertIn("needs-human", self.bin("job", "merge", job_id).stdout)
         self.assertEqual(self.merge_calls(), [])
-        self.assertIn("test/existing.txt", (d / "decision.md").read_text())
+        self.assertRefusalKeepsDecision(job_id, d, "test/existing.txt")
 
     def test_deleting_a_test_or_adding_a_conftest_is_guarded_but_a_new_test_is_not(self):
         job_id, d = self.to_gate(path="test/new.txt")
