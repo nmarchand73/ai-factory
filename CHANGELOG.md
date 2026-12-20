@@ -13,9 +13,10 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 **Why.** Job 007 lost the approver's own decision, and the approver was scored on the script's text (retrospective c004).
 
-**Remaining risk.** The retrospective's input (`evolve cycle close`) still reads only `decision.md`, so it does not see
-the refusal text: add `merge-refusal.md` to that list in `factory/bin/evolve` (protected, needs your consent). Escalations
-by the script before the approver (builder blocked, last round failed) still write `decision.md`.
+- `evolve cycle close` puts `merge-refusal.md` in the retrospective's input, next to the approver's `decision.md`.
+
+**Remaining risk.** Escalations by the script before the approver (builder blocked, last round failed) still write
+`decision.md`.
 
 ### Gate v2, first part (phase 1a)
 

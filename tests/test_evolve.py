@@ -337,6 +337,17 @@ class Close(Evolve):
         (sub / "agent-1.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
         (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "builder"}))
 
+    def test_a_refused_merge_reaches_the_retrospective_next_to_the_approvers_decision(self):
+        cid = self.start()
+        d = self.make_job("001-a", cid)
+        (d / "decision.md").write_text("APPROVE\n\n## Why\nAll criteria met.\n")
+        (d / "merge-refusal.md").write_text("ESCALATE\n\n## Why\nThe branch changes the tests that judge it.\n")
+        self.evolve("cycle", "close", cid)
+        inp = json.loads((self.evo / "cycles" / cid / "input.json").read_text())
+        by_file = {f["file"]: f["text"] for f in inp["feedback"]}
+        self.assertIn("tests that judge it", by_file["jobs/001-a/merge-refusal.md"])
+        self.assertTrue(by_file["jobs/001-a/decision.md"].startswith("APPROVE"))
+
     def test_closing_a_cycle_snapshots_scores_and_collects_the_feedback(self):
         cid = self.start()
         d = self.make_job("001-a", cid)
