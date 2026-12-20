@@ -37,8 +37,18 @@ This repo holds the factory, not the projects' code: projects are declared in `f
   format updates `shape_errors` in `evolve`, the retrospective's criteria and its eval cases.
 
 ## Validation
-`python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_crew_session.py tests/test_kiro_agents.py` (fake `gh`, local git repos, synthetic transcripts, Crew mock transport).
+`python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py tests/test_docs.py` (fake `gh`, local git repos, synthetic transcripts, Crew mock transport).
 `factory/bin/kiro-agents generate --check` keeps `.kiro/agents` in parity with `.claude/agents`.
+
+## Definition of Done doc
+A change is done only when all that applies holds:
+1. The pipeline source `docs/diagrams/pipeline.mmd` shows any new agent, loop or return path, and `docs/diagrams/render.sh` has been run.
+2. `docs/diagrams/generate.py` has been run (agent tables, criteria tables); never edit a `gen:` block by hand. A new agent gets an entry in `docs/diagrams/agents.json`, a new criterion string one in `criteria.fr.json`.
+3. README (stages, limitations), this file (commands, ownership, rules) and `docs/manuel-factory.html` in English and French are updated; the manual says what a green gate guarantees.
+4. `docs/EVALS.md` is regenerated with `factory/bin/eval docs`.
+5. Dashboard or KPI changes update `docs/HEALTH.md` and the screenshots, or `CHANGELOG.md` marks them "to regenerate". Executor or Crew changes update `docs/KIROCREW*.md`; evolution changes update `docs/EVOLUTION.md`, "Limits" included.
+6. `CHANGELOG.md` says what changes, why and the remaining risk.
+7. `tests/test_docs.py` passes.
 
 ## Commands
 `/factory run [<target>]`, `/factory run <target>#<n>`, `/factory eval [<agent>|all] [<case>]`, `/factory scores`, `/factory retro [<cycle>]`, `/factory evolve [rollback <skill> <version>]`, `/factory health`, `/factory <free text>`.

@@ -1,0 +1,65 @@
+%% Source of docs/img/pipeline.png. Edit this file, then run docs/diagrams/render.sh.
+%% The block between "gen:nodes" and "/gen:nodes" is written by docs/diagrams/generate.py.
+flowchart TB
+  issues(["GitHub issue<br/>label: factory"])
+  route["route · script<br/>reviewers from risk and surfaces"]
+  gate{{"gate · script<br/>targets/&lt;name&gt;/checks.sh"}}
+  diff["route --diff · script<br/>may add security"]
+  merge["job merge · script<br/>merge base, gate again, gh pr merge"]
+  human(["Human<br/>you decide"])
+  parked(["needs-info · rejected"])
+  merged(["merged"])
+  %% gen:nodes
+  intake["intake<br/>opus"]
+  spec_writer["spec-writer<br/>opus"]
+  builder["builder<br/>opus"]
+  reviewer_code["reviewer-code<br/>low haiku · medium sonnet · high sonnet"]
+  reviewer_ux["reviewer-ux<br/>sonnet"]
+  reviewer_ui["reviewer-ui<br/>haiku"]
+  reviewer_security["reviewer-security<br/>opus"]
+  approver["approver<br/>opus"]
+  retrospective["retrospective<br/>opus"]
+  eval_judge["eval-judge<br/>sonnet"]
+  %% /gen:nodes
+
+  orch["orchestrator · /factory session<br/>runs agents on KiroCrew (default) or the Agent tool"]
+  orch -. "spawns every agent" .-> intake
+  issues --> intake
+  intake -- "NEEDS-INFO / REJECT" --> parked
+  parked -- "author replies to needs-info" --> intake
+  intake -- ACCEPT --> route --> spec_writer --> builder
+  builder -- "STATUS: READY" --> gate
+  builder -- "STATUS: BLOCKED" --> human
+  gate -- "FAIL: next round" --> builder
+  gate -- PASS --> diff
+
+  subgraph reviews["review · in parallel, wait for all"]
+    reviewer_code
+    reviewer_ux
+    reviewer_ui
+    reviewer_security
+  end
+
+  diff --> reviews
+  reviews -- "CHANGES: next round" --> builder
+  reviews -- "all PASS" --> approver
+  gate -- "last round failed" --> human
+  reviews -- "last round, CHANGES" --> human
+  approver -- APPROVE --> merge --> merged
+  approver -- ESCALATE --> human
+  merge -- "conflict or red gate" --> human
+  human -- feedback --> builder
+
+  subgraph after["after the run"]
+    retrospective
+    eval_judge
+  end
+  merged -. "cycle close" .-> retrospective
+  eval_judge -. "scores the eval cases" .-> retrospective
+  retrospective -. "plan" .-> decide{"you approve<br/>each change"}
+  decide -. "evolve apply" .-> versions(["new agent versions<br/>for the next runs"])
+
+  classDef agent fill:#ece8fb,stroke:#5b45d6,color:#1a1a1a
+  classDef script fill:#fdf0d5,stroke:#a86b00,color:#1a1a1a
+  class intake,spec_writer,builder,reviewer_code,reviewer_ux,reviewer_ui,reviewer_security,approver,retrospective,eval_judge agent
+  class route,gate,diff,merge script

@@ -4,8 +4,9 @@
 `evolution/board.json`, the eval runs) and writes `factory/metrics.json`; the dashboard shows it on top of the page. `job`, `eval
 report` and `evolve board` refresh it, and `metrics write` does it by hand. Nothing here costs tokens.
 
-Each KPI has a target (`factory/config.json`, `metrics.targets`: `[value, higher_is_better]`) and a status: **good** meets the
-target, **watch** is within 25% of it, **bad** is further off. The targets are starting points: set the ones your team expects.
+Each KPI has a target and a status. The defaults are `DEFAULTS` in `factory/bin/metrics`; override one in
+`factory/config.json` under `metrics.targets` (`[value, higher_is_better]`, no such key by default). **good** meets the
+target, **watch** is within 25% of it (for a target of 0, a value of 1), **bad** is further off. The targets are starting points: set the ones your team expects.
 
 | Group | KPI | Definition |
 |---|---|---|

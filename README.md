@@ -11,11 +11,7 @@ of them back.
 
 ## It improves itself, under your control
 
-```
-run jobs  →  grade every agent  →  retrospective finds the gaps  →  you approve each change
-   ↑                                                                          │
-   └────  measure: delivered, not delivered or regressed  ←  new version  ←───┘
-```
+![The improvement loop: run, measure, retrospective, you decide each change, new version](docs/img/evolution-loop.png)
 
 It has already done this on its own prompts. After the first two real runs, the retrospective proposed these changes, you
 approved them, and the next run measured the effect:
@@ -49,8 +45,27 @@ See [EVOLUTION](docs/EVOLUTION.md).
 | spec | agent (Opus) | turns it into testable acceptance criteria |
 | build | agent (Opus) | implements on a `factory/<job>` branch, opens the draft PR, documents the change (C4, ADR) |
 | gate | script | runs the project's `checks.sh`; a failure goes back to the builder, no reviewer runs |
-| review | agents, in parallel | code always; UX and UI for visible changes; security for sensitive ones |
+| review | agents, in parallel | code always; UX and UI for visible changes; security for sensitive ones, or when the diff touches sensitive code |
 | approve | agent (Opus) | merges the PR, or escalates it to you with the reason |
+
+### The agents
+
+Generated from `.claude/agents/` by `docs/diagrams/generate.py`.
+
+<!-- gen:agents -->
+| Agent | Step | Model | When | What it does |
+|---|---|---|---|---|
+| `intake` | intake | opus | Always, first | Decides if the issue is worth building and at what scope, rates risk and surfaces, or asks the author |
+| `spec-writer` | spec | opus | Every accepted issue | Turns the scope into testable acceptance criteria |
+| `builder` | build | opus | Every round | Implements on a factory/&lt;job&gt; branch, opens the draft PR, documents the change (C4, ADR) |
+| `reviewer-code` | review | low haiku · medium sonnet · high sonnet | Always | Correctness, simplicity, repo conventions, weakened tests |
+| `reviewer-ux` | review | sonnet | UI surface | Uses the page: flows, states, copy, accessibility |
+| `reviewer-ui` | review | haiku | UI surface | Visual consistency with the app's design |
+| `reviewer-security` | review | opus | Security surface, or a diff that triggers it | Traces untrusted input to sinks, secrets, dependencies |
+| `approver` | approve | opus | Every review passed | Merges the PR, or escalates it to you with the reason |
+| `retrospective` | after the run | opus | When a cycle closes | Proposes changes to the agents; you approve each one |
+| `eval-judge` | evals | sonnet | /factory eval | Scores the eval cases that rules cannot check |
+<!-- /gen:agents -->
 
 A job gets at most `max_rounds` build rounds. Two real jobs on a static site cost $1.84 (9 min) and $3.09 (16 min, two
 review rounds), in API-equivalent terms.
@@ -133,11 +148,15 @@ dashboard with GitHub links; an interactive bilingual manual; [KiroCrew](docs/KI
 
 ## What to expect, honestly
 
-This is early software with a short track record: a handful of real jobs on small projects, about 120 tests and 27 eval
+This is early software with a short track record: a handful of real jobs on small projects, more than 150 tests and 27 eval
 cases, but not months of production use.
 
 - **Scores are provisional.** With few jobs behind them, confidence scores lean on eval cases and shift as evidence arrives.
   Some graders were wrong (we fixed several after the first retrospective): treat a score as a signal to look, not a verdict.
+- **A green gate only means `checks.sh` passed.** A branch can edit the tests or the `package.json` script that the check
+  runs. There is no lint, integration, browser or coverage step unless your `checks.sh` has one.
+- **Jobs on the same repo are not tested together.** Each branch meets `main` at merge time, with no per-repo lock.
+- **`drain --kick` is a shorter pipeline** (`crew-golden`): no diff-based security review and no correction loop.
 - **The security reviewer has not yet run on a real job.** It is routed and tested, but the jobs so far were cosmetic.
 - **It is not a replacement for review.** The approver merges only when everything passes and nothing sensitive is touched;
   protected paths and anything it doubts go to you.
@@ -176,7 +195,7 @@ Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
 - [KiroCrew](docs/KIROCREW.md) · [runbook](docs/KIROCREW_RUNBOOK.md) · [e2e gates](docs/KIROCREW_E2E.md) ·
   [scale lifecycle test](docs/KIROCREW_SCALE.md) (`factory/bin/scale-lifecycle`)
   (default `FACTORY_EXECUTOR=crew`; policy + drain shipped)
-- [AGENTS.md](AGENTS.md): rules for working on the factory itself
+- [AGENTS.md](AGENTS.md): rules for working on the factory itself · [CHANGELOG](CHANGELOG.md)
 
 ## Configuration and tests
 
@@ -188,7 +207,7 @@ present — see [KIROCREW.md](docs/KIROCREW.md). Do not invent costs. Copy `fact
 for local pins/env.
 
 ```bash
-python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py
+python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py tests/test_docs.py
 factory/bin/kiro-agents generate --check
 factory/bin/crew-policy-smoke
 # live (Terminal, gateway up): factory/bin/unlock-live-e2e.command

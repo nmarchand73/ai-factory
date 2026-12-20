@@ -83,6 +83,8 @@ factory/bin/crew-health                    # exit 0/1/2 = ok/warn/fail
 factory/bin/crew-health --notify           # optional Slack
 factory/bin/drain --plan
 factory/bin/drain --once --create --kick --max 0
+# --kick runs factory/bin/crew-golden, a SHORTER pipeline than /factory run: no `route --diff` (so no
+# diff-based security review), no correction loop after a FAIL or CHANGES, no evolution cycle.
 # Claude kick hook: FACTORY_DRAIN_CLAUDE_CMD='… {job}'
 factory/bin/unlock-live-e2e.command        # Terminal: gh + doctor + policy probe + drain
 ```

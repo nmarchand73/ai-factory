@@ -1,0 +1,12 @@
+{
+  "intake":            {"step": "intake",  "en": ["Always, first", "Decides if the issue is worth building and at what scope, rates risk and surfaces, or asks the author"], "fr": ["Toujours, en premier", "Décide si l'issue vaut d'être construite et sur quel périmètre, évalue le risque et les surfaces, ou interroge l'auteur"]},
+  "spec-writer":       {"step": "spec",    "en": ["Every accepted issue", "Turns the scope into testable acceptance criteria"], "fr": ["Toute issue acceptée", "Transforme le périmètre en critères d'acceptation testables"]},
+  "builder":           {"step": "build",   "en": ["Every round", "Implements on a factory/<job> branch, opens the draft PR, documents the change (C4, ADR)"], "fr": ["À chaque tour", "Implémente sur une branche factory/<job>, ouvre la PR brouillon, documente le changement (C4, ADR)"]},
+  "reviewer-code":     {"step": "review",  "en": ["Always", "Correctness, simplicity, repo conventions, weakened tests"], "fr": ["Toujours", "Justesse, simplicité, conventions du dépôt, tests affaiblis"]},
+  "reviewer-ux":       {"step": "review",  "en": ["UI surface", "Uses the page: flows, states, copy, accessibility"], "fr": ["Surface UI", "Utilise la page : parcours, états, textes, accessibilité"]},
+  "reviewer-ui":       {"step": "review",  "en": ["UI surface", "Visual consistency with the app's design"], "fr": ["Surface UI", "Cohérence visuelle avec le design de l'application"]},
+  "reviewer-security": {"step": "review",  "en": ["Security surface, or a diff that triggers it", "Traces untrusted input to sinks, secrets, dependencies"], "fr": ["Surface sécurité, ou diff qui la déclenche", "Suit les entrées non fiables jusqu'aux points sensibles, secrets, dépendances"]},
+  "approver":          {"step": "approve", "en": ["Every review passed", "Merges the PR, or escalates it to you with the reason"], "fr": ["Toutes les reviews au vert", "Merge la PR, ou vous la remonte avec la raison"]},
+  "retrospective":     {"step": "after the run", "en": ["When a cycle closes", "Proposes changes to the agents; you approve each one"], "fr": ["À la clôture d'un cycle", "Propose des changements aux agents ; vous approuvez chacun"]},
+  "eval-judge":        {"step": "evals",   "en": ["/factory eval", "Scores the eval cases that rules cannot check"], "fr": ["/factory eval", "Note les cas d'évaluation que les règles ne savent pas vérifier"]}
+}

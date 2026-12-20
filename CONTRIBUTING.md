@@ -9,7 +9,7 @@ The tests need neither `gh` nor Claude Code: they use a fake `gh`, local git rep
 
 ```bash
 git clone https://github.com/nmarchand73/ai-factory.git && cd ai-factory
-python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py
+python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py tests/test_docs.py
 ```
 
 ## Before you open a PR
