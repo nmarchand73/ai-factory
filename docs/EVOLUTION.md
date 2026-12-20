@@ -5,6 +5,8 @@ Commands: `factory/bin/evolve --help`.
 
 ## The loop
 
+![The improvement loop: run, measure, retrospective, you decide each change, new version](img/evolution-loop.png)
+
 1. **Cycle.** One `/factory run` is one cycle (`c001`, `c002`, ...). `evolve cycle start` opens it; every job created meanwhile
    is stamped (`cycle`, `skill_versions`) in `job.json`, so each score can be attributed to the versions that produced it.
 2. **Retrospective.** `evolve cycle close` scores the cycle (`eval report --cycle`), snapshots it in `history.jsonl`, measures

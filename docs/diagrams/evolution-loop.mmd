@@ -1,0 +1,9 @@
+%% Source of docs/img/evolution-loop.png. Edit this file, then run docs/diagrams/render.sh.
+flowchart LR
+  run["/factory run<br/>one cycle"] --> close["evolve cycle close<br/>scores and measures"]
+  close --> retro["retrospective<br/>plan.json"]
+  retro --> you{"you decide<br/>each change"}
+  you -- reject --> log["audit.jsonl"]
+  you -- approve --> apply["evolve apply<br/>new version"]
+  apply --> run
+  apply --> log

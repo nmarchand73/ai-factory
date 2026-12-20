@@ -1,0 +1,10 @@
+{
+  "docs/img/evolution-loop.png": {
+    "source": "docs/diagrams/evolution-loop.mmd",
+    "sha256": "dcb570bfb8ac19e76b9bff93962f3d49ad07e7a2e15955339eddb704d069ccf2"
+  },
+  "docs/img/pipeline.png": {
+    "source": "docs/diagrams/pipeline.mmd",
+    "sha256": "ef570121a174f804bfc82e4cee89cd9fdbb662e4405092f7d8e133a9ee1e022d"
+  }
+}

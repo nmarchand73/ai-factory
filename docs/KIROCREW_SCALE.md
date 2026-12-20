@@ -177,7 +177,7 @@ Serves from `../factory-scale-demos/` (created in Step 2):
 
 ```bash
 cd "$FACTORY_ROOT"
-factory/bin/scale-lifecycle serve     # starts B+C HTTP servers + opens browsers
+factory/bin/scale-lifecycle serve     # starts the three HTTP servers + opens browsers
 factory/bin/scale-lifecycle demo      # A: npm test + node demo.mjs in the terminal
 ```
 
@@ -200,7 +200,7 @@ open "http://localhost:8000/dashboard.html"
 ```
 
 **You should see:** **two** browser tabs/windows — Threatwatch **and** Kanban — plus A demo in the terminal; then Crew + Factory.  
-`serve` now waits until **both** http://127.0.0.1:8875 and :8877 respond, then opens Threatwatch first and Kanban a second later.
+`serve` now waits until http://127.0.0.1:8875, :8876 and :8877 all respond, then opens Threatwatch first and Kanban a second later.
 
 **If stuck:**
 - Only Kanban visible → check the tab bar, or open http://127.0.0.1:8875/ manually; re-run `serve` (it prints both URLs).  
@@ -231,7 +231,7 @@ cd "$FACTORY_ROOT" && claude
 
 ```bash
 # Or drain Conductor (creates jobs + kicks factory/bin/crew-golden per job —
-# same stages under Crew, without the Claude /factory orchestrator skill)
+# a SHORTER pipeline than /factory: no diff-based security review, no correction loop, no evolution cycle)
 factory/bin/drain --plan
 factory/bin/drain --once --create --kick --max 0 --dry-run
 factory/bin/drain --once --create --kick --max 0
@@ -415,7 +415,7 @@ Pull merged code into `factory-scale-demos`, restart servers, show the finished 
 ```bash
 cd "$FACTORY_ROOT"
 factory/bin/scale-lifecycle pull          # git pull in each local demo clone
-factory/bin/scale-lifecycle serve         # restart B+C HTTP + reopen browsers
+factory/bin/scale-lifecycle serve         # restart the three HTTP servers + reopen browsers
 factory/bin/scale-lifecycle demo          # A: 503→200 with retryWithBackoff
 factory/bin/scale-lifecycle links         # confirm issues closed / PRs MERGED on GitHub
 ```
