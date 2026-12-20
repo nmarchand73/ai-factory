@@ -13,10 +13,15 @@ ROOT = Path(__file__).resolve().parents[1]
 AGENTS = sorted(p.stem for p in (ROOT / ".claude" / "agents").glob("*.md"))
 MANUAL = (ROOT / "docs" / "manuel-factory.html").read_text(encoding="utf-8")
 README = (ROOT / "README.md").read_text(encoding="utf-8")
-PIPELINE = (ROOT / "docs" / "diagrams" / "pipeline.mmd").read_text(encoding="utf-8")
 # Words that follow "/factory" in an example of free text ("/factory why is #3 waiting?").
 FREE_TEXT = {"add", "ajoute", "feedback", "for", "o", "pour", "pourquoi", "qu", "quels", "r", "reject", "rejette",
              "reply", "what", "which", "why"}
+
+
+# The simulator's SVG node of each agent that appears in the pipeline picture.
+PIPELINE_NODES = {"intake": "intake", "spec-writer": "spec", "builder": "build", "approver": "approver",
+                  "reviewer-code": "rev-code", "reviewer-ux": "rev-ux", "reviewer-ui": "rev-ui",
+                  "reviewer-security": "rev-security"}
 
 
 def run(*args):
@@ -51,13 +56,29 @@ class Generated(unittest.TestCase):
 
 
 class Agents(unittest.TestCase):
+    def test_the_pipeline_picture_shows_the_models_the_factory_runs(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("generate", ROOT / "docs" / "diagrams" / "generate.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        models = gen.agent_models()
+        for name, node in PIPELINE_NODES.items():
+            node_text = re.search(rf'data-node="{node}">(.*?)</g>', MANUAL, re.S).group(1)
+            shown = " ".join(re.findall(r">([^<]+)</text>", node_text)).lower()
+            with self.subTest(name):
+                for model in re.findall(r"[a-z]+", gen.model_label(name, models)):
+                    if model in {"low", "medium", "high"}:
+                        continue
+                    self.assertIn(model, shown, f"{name}: the pipeline picture should show {model}")
+
     def test_every_agent_is_documented(self):
         manual_table = re.search(r"<!-- gen:agents -->(.*?)<!-- /gen:agents -->", MANUAL, re.S).group(1)
         for name in AGENTS:
             with self.subTest(name):
                 self.assertIn(f"`{name}`", README)
                 self.assertIn(f"<code>{name}</code>", manual_table)
-                self.assertIn(f'{name.replace("-", "_")}["{name}<br/>', PIPELINE)
+                if name in PIPELINE_NODES:
+                    self.assertIn(f'data-node="{PIPELINE_NODES[name]}"', MANUAL)
 
     def test_no_doc_names_a_missing_agent(self):
         docs = [ROOT / "README.md", ROOT / "AGENTS.md", *sorted((ROOT / "docs").glob("*.md")),
@@ -113,7 +134,11 @@ class Diagrams(unittest.TestCase):
     def test_every_source_has_a_current_image(self):
         manifest = json.loads((ROOT / "docs" / "img" / "diagrams.json").read_text(encoding="utf-8"))
         sources = sorted((ROOT / "docs" / "diagrams").glob("*.mmd"))
-        self.assertEqual(sorted(manifest), [f"docs/img/{s.stem}.png" for s in sources])
+        self.assertEqual(sorted(manifest), sorted([f"docs/img/{s.stem}.png" for s in sources] + ["docs/img/pipeline.png"]))
+        res = run("docs/diagrams/render_pipeline.py", "--hash")
+        self.assertEqual(manifest["docs/img/pipeline.png"]["sha256"], res.stdout.strip(),
+                         "the simulator's SVG changed: run docs/diagrams/render.sh")
+        self.assertTrue((ROOT / "docs" / "img" / "pipeline.png").is_file())
         for src in sources:
             with self.subTest(src.name):
                 self.assertTrue((ROOT / "docs" / "img" / f"{src.stem}.png").is_file())

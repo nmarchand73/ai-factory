@@ -4,7 +4,7 @@
     "sha256": "dcb570bfb8ac19e76b9bff93962f3d49ad07e7a2e15955339eddb704d069ccf2"
   },
   "docs/img/pipeline.png": {
-    "source": "docs/diagrams/pipeline.mmd",
-    "sha256": "50826674ea4eadc2e7d6a2b7ac68b786c67f7e7c7598981aedefd1d8b243473a"
+    "source": "docs/manuel-factory.html (the <svg> of the simulator)",
+    "sha256": "ffda81bd992983ce8699f89b5c9376d803720f8128ba07f1d1c63448d84752dd"
   }
 }

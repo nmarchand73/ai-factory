@@ -6,7 +6,7 @@ Usage: generate.py          write the blocks
 
 Sources: .claude/agents/*.md (agents, models), factory/config.json (reviewer routing),
 evals/criteria.json (criteria), docs/diagrams/agents.json and criteria.fr.json (wording).
-Targets: README.md, docs/manuel-factory.html, docs/diagrams/pipeline.mmd. It only reads factory/.
+Targets: README.md, docs/manuel-factory.html. It only reads factory/.
 """
 
 import hashlib
@@ -60,10 +60,6 @@ def readme_block():
         when, what = (s.replace("<", "&lt;").replace(">", "&gt;") for s in info["en"])
         rows.append(f"| `{name}` | {info['step']} | {model} | {when} | {what} |")
     return "\n".join(rows)
-
-
-def mmd_block():
-    return "\n".join(f'  {name.replace("-", "_")}["{name}<br/>{model}"]' for name, _, model in ordered_agents())
 
 
 class Strings:
@@ -138,9 +134,6 @@ def render():
     out = {}
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     out["README.md"] = replace(readme, "<!-- gen:agents -->", "<!-- /gen:agents -->", readme_block(), "README.md")
-
-    mmd = (DIAGRAMS / "pipeline.mmd").read_text(encoding="utf-8")
-    out["docs/diagrams/pipeline.mmd"] = replace(mmd, "  %% gen:nodes", "  %% /gen:nodes", mmd_block(), "pipeline.mmd")
 
     strings = Strings()
     manual = (ROOT / "docs" / "manuel-factory.html").read_text(encoding="utf-8")
