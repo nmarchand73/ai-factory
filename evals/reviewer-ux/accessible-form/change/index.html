@@ -16,6 +16,17 @@
       <p id="email-error" role="alert" hidden>Enter a valid email address.</p>
       <button type="submit">Send</button>
     </form>
+    <script>
+      var form = document.getElementById('contact');
+      var email = document.getElementById('email');
+      var error = document.getElementById('email-error');
+      form.addEventListener('submit', function (event) {
+        var valid = email.checkValidity();
+        error.hidden = valid;
+        email.setAttribute('aria-invalid', String(!valid));
+        if (!valid) { event.preventDefault(); email.focus(); }
+      });
+    </script>
   </main>
 </body>
 </html>
