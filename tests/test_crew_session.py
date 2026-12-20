@@ -148,7 +148,7 @@ class CrewSessionMock(unittest.TestCase):
     def test_cost_cap_blocks_start(self):
         real_jobs = ROOT / "factory" / "jobs"
         job_dir = real_jobs / "test-crew-cap"
-        job_dir.mkdir(exist_ok=True)
+        job_dir.mkdir(parents=True, exist_ok=True)   # factory/jobs is gitignored: a fresh clone has none
         job_path = job_dir / "job.json"
         job_path.write_text(json.dumps({
             "id": "test-crew-cap",
