@@ -1,0 +1,22 @@
+{
+  "id": "c005",
+  "status": "closed",
+  "started": "2026-12-20T21:02:08Z",
+  "closed": "2026-12-20T22:03:56Z",
+  "skill_versions": {
+    "agent:approver": "1.1",
+    "agent:builder": "1.2",
+    "agent:intake": "1.0",
+    "agent:reviewer-code": "1.1",
+    "agent:reviewer-security": "1.0",
+    "agent:reviewer-ui": "1.1",
+    "agent:reviewer-ux": "1.2",
+    "agent:spec-writer": "1.2",
+    "skill:factory": "1.1",
+    "notes:djset": "1.0",
+    "notes:sandbox": "1.0",
+    "notes:cto-kanban": "1.0",
+    "notes:cto-reliability": "1.0",
+    "notes:cto-threatwatch": "1.0"
+  }
+}
