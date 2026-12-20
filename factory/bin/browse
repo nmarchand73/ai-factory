@@ -232,12 +232,13 @@ def main(argv):
         stdout=subprocess.DEVNULL, stderr=log.open("w"))
     try:
         port_file = Path(profile) / "DevToolsActivePort"
-        for _ in range(100):
+        for _ in range(300):   # 30 s: a loaded CI runner can take more than the 10 s this once allowed
             if port_file.exists() and port_file.read_text().strip():
                 break
             time.sleep(0.1)
         else:
-            tail = " | ".join(log.read_text(errors="replace").strip().splitlines()[-3:]) if log.exists() else ""
+            lines = [l for l in log.read_text(errors="replace").strip().splitlines() if "dbus" not in l] if log.exists() else []
+            tail = " | ".join(lines[-3:])
             die("Chrome did not start" + (f": {tail}" if tail else "") + " (in a container or CI, try BROWSE_NO_SANDBOX=1)")
         port = port_file.read_text().split()[0]
         targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
