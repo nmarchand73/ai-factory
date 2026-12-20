@@ -3,7 +3,7 @@
 flowchart TB
   issues(["GitHub issue<br/>label: factory"])
   route["route · script<br/>reviewers from risk and surfaces"]
-  gate{{"gate · script<br/>targets/&lt;name&gt;/checks.sh"}}
+  gate{{"gate · script<br/>checks.sh on the commit, clean worktree and env<br/>JUnit report, guarded tests listed"}}
   diff["route --diff · script<br/>may add security"]
   merge["job merge · script · one at a time per repo<br/>reviewed commit only<br/>merge base, gate again, gh pr merge"]
   human(["Human<br/>you decide"])
@@ -47,7 +47,7 @@ flowchart TB
   reviews -- "last round, CHANGES" --> human
   approver -- APPROVE --> merge --> merged
   approver -- ESCALATE --> human
-  merge -- "branch changed, conflict or red gate" --> human
+  merge -- "guarded tests changed, branch changed,<br/>conflict or red gate" --> human
   human -- feedback --> builder
 
   subgraph after["after the run"]

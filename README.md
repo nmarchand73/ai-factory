@@ -44,7 +44,7 @@ See [EVOLUTION](docs/EVOLUTION.md).
 | intake | agent (Opus) | decides if the issue is worth building and at what scope, rates risk and surfaces, or asks the author |
 | spec | agent (Opus) | turns it into testable acceptance criteria |
 | build | agent (Opus) | implements on a `factory/<job>` branch, opens the draft PR, documents the change (C4, ADR) |
-| gate | script | runs the project's `checks.sh`; a failure goes back to the builder, no reviewer runs |
+| gate | script | runs the project's `checks.sh` on the commit in a clean worktree and environment, stores a JUnit report; a failure goes back to the builder, no reviewer runs |
 | review | agents, in parallel | code always; UX and UI for visible changes; security for sensitive ones, or when the diff touches sensitive code |
 | approve | agent (Opus) | merges the PR, or escalates it to you with the reason |
 
@@ -153,8 +153,9 @@ cases, but not months of production use.
 
 - **Scores are provisional.** With few jobs behind them, confidence scores lean on eval cases and shift as evidence arrives.
   Some graders were wrong (we fixed several after the first retrospective): treat a score as a signal to look, not a verdict.
-- **A green gate only means `checks.sh` passed.** A branch can edit the tests or the `package.json` script that the check
-  runs. There is no lint, integration, browser or coverage step unless your `checks.sh` has one.
+- **A green gate only means `checks.sh` passed** on the committed code. A branch that changes existing tests or check
+  scripts (`gate.guarded_paths`) is not merged by the factory: a person merges it. A new test can still be empty, and there
+  is no lint, integration, browser or coverage step unless your `checks.sh` has one. The gate is not a sandbox.
 - **Jobs on the same repo meet only at merge.** Merges are done one at a time per repo, each gated on a base that has the
   earlier ones, but reviewers read a branch without them. The lock covers this machine only.
 - **`drain --kick` is a shorter pipeline** (`crew-golden`): no correction loop and no evolution cycle.

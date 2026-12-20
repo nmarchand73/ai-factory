@@ -113,6 +113,15 @@
       "archived": true
     }
   },
+  "gate": {
+    "pass_env": [],
+    "guarded_paths": [
+      "test/*", "tests/*", "*/test/*", "*/tests/*", "*/__tests__/*", "__tests__/*",
+      "*.test.*", "*.spec.*", "test_*.py", "*/test_*.py", "*_test.py", "*_test.go",
+      "package.json", "*/package.json", "check.mjs", "*/check.mjs", "checks.sh", "*/checks.sh",
+      "conftest.py", "*/conftest.py", "pytest.ini", "tox.ini", "Makefile", "jest.config.*", "vitest.config.*", ".npmrc"
+    ]
+  },
   "evals": {
     "weights": {
       "process": 0.4,

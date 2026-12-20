@@ -552,8 +552,11 @@ def sync(job):
         }
     if job["round"]:
         rd = round_dir(job)
-        gate = header(rd / "checks.md").get("GATE") if (rd / "checks.md").exists() else None
-        job["gate"] = gate
+        checks = header(rd / "checks.md") if (rd / "checks.md").exists() else {}
+        job["gate"] = checks.get("GATE")
+        if "TESTS" in checks:
+            job["gate_report"] = {"tests": checks["TESTS"],
+                                  "guarded": [p for p in checks.get("GUARDED", "").split(", ") if p and p != "none"]}
         if job["agents"] and job["stage"] in {"review", "approve", "merging", "merged", "needs-human"}:
             job["reviews"] = {}
             for r in reviewers(job):
@@ -927,6 +930,10 @@ def cmd_merge(job):
     if gate.returncode != 0:
         return fail(f"The gate failed after syncing with {BASE}. "
                     f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
+    guarded = header(round_dir(job) / "merge-checks.md")["GUARDED"]   # written just now by the gate, not by an agent
+    if guarded != "none":
+        return fail(f"The branch changes the tests or check scripts that judge it: {guarded}\n\n"
+                    "The factory doesn't merge this. Review those files, then merge the PR yourself or give feedback.")
     job["synced_commit"] = git(job, "rev-parse", "HEAD").stdout.strip()
     save(job)
     try:

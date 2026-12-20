@@ -81,6 +81,8 @@ class Factory(unittest.TestCase):
         sh("git", "init", "-q", "--bare", "-b", "main", str(bare))
         sh("git", "init", "-q", "-b", "main", str(seed))
         (seed / "app.txt").write_text("hello\n")
+        (seed / "test").mkdir()
+        (seed / "test" / "existing.txt").write_text("assert one\n")
         (seed / ".github" / "workflows").mkdir(parents=True)
         (seed / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
         sh("git", "add", "-A", cwd=seed)
@@ -524,6 +526,84 @@ class Factory(unittest.TestCase):
         job = self.job_json(job_id)
         self.assertIn("security", job["reviews"], res.stdout)
         self.assertEqual(job["stage"], "merged", res.stdout)
+
+    # -- gate v2: clean worktree, clean environment, guarded tests, JUnit
+    def checks(self, script, target="alpha"):
+        (self.root / "targets" / target / "checks.sh").write_text("#!/usr/bin/env bash\nset -e\n" + script + "\n")
+
+    def to_gate(self, number=1, path="feature.txt"):
+        self.add_issue("me/alpha", number, "t")
+        st = self.gh_state()
+        st.setdefault("prs", {})
+        self.state.write_text(json.dumps(st))
+        job_id, d = self.to_build("alpha", number)
+        self.build_commit(job_id, d, path=path)
+        self.bin("job", "advance", job_id, "gate")
+        return job_id, d
+
+    def test_the_gate_sees_only_what_is_committed_and_leaves_no_worktree(self):
+        self.checks("test -f local-only.txt")
+        job_id, _ = self.to_gate()
+        wt = Path(self.job_json(job_id)["worktree"])
+        (wt / "local-only.txt").write_text("never committed\n")
+        self.assertIn("GATE: FAIL", self.bin("gate", job_id, ok=False).stdout)
+        trees = sh("git", "worktree", "list", cwd=self.root / "targets" / "alpha" / "repo").stdout.strip().splitlines()
+        self.assertEqual(len(trees), 2, trees)   # the clone and the job's worktree
+
+    def test_the_checks_get_no_secret_and_no_real_home(self):
+        self.env.update(SECRET_TOKEN="s3cret", HOME=str(self.tmp))
+        self.checks(f'test -z "${{SECRET_TOKEN:-}}"\ntest "$HOME" != "{self.tmp}"\ntest "$CI" = 1')
+        job_id, _ = self.to_gate()
+        self.assertIn("GATE: PASS", self.bin("gate", job_id).stdout)
+        cfg = self.root / "factory" / "config.json"
+        config = json.loads(cfg.read_text())
+        config["gate"]["pass_env"] = ["SECRET_TOKEN"]
+        cfg.write_text(json.dumps(config))
+        self.assertIn("GATE: FAIL", self.bin("gate", job_id, ok=False).stdout)
+
+    def junit(self, *cases):
+        xml = "<testsuites><testsuite>" + "".join(cases) + "</testsuite></testsuites>"
+        self.checks(f"cat > \"$FACTORY_JUNIT_DIR/unit.xml\" <<'XML'\n{xml}\nXML")
+
+    def test_the_gate_stores_the_junit_report_and_the_job_records_it(self):
+        self.junit('<testcase name="a"/>', '<testcase name="b"><skipped/></testcase>')
+        job_id, d = self.to_gate()
+        self.bin("gate", job_id)
+        self.assertIn("TESTS: 2 run, 0 failed, 1 skipped", (d / "round-1" / "checks.md").read_text())
+        self.assertIn('name="b"', (d / "round-1" / "checks.junit.xml").read_text())
+        self.bin("job", "sync", job_id)
+        self.assertEqual(self.job_json(job_id)["gate_report"],
+                         {"tests": "2 run, 0 failed, 1 skipped", "guarded": []})
+
+    def test_a_failed_test_fails_the_gate_even_when_the_script_exits_zero(self):
+        self.junit('<testcase name="a"><failure message="no"/></testcase>')
+        job_id, _ = self.to_gate()
+        self.assertIn("GATE: FAIL", self.bin("gate", job_id, ok=False).stdout)
+
+    def test_the_report_says_when_there_is_no_test_level_report(self):
+        job_id, d = self.to_gate()
+        self.bin("gate", job_id)
+        self.assertIn("TESTS: not reported", (d / "round-1" / "checks.md").read_text())
+        self.assertIn('name="checks.sh"', (d / "round-1" / "checks.junit.xml").read_text())
+
+    def test_a_branch_that_edits_an_existing_test_is_not_merged_by_the_factory(self):
+        job_id, d = self.to_approved(path="test/existing.txt", text="assert nothing\n")
+        self.assertIn("GUARDED: test/existing.txt", (d / "round-1" / "checks.md").read_text())
+        self.assertIn("needs-human", self.bin("job", "merge", job_id).stdout)
+        self.assertEqual(self.merge_calls(), [])
+        self.assertIn("test/existing.txt", (d / "decision.md").read_text())
+
+    def test_deleting_a_test_or_adding_a_conftest_is_guarded_but_a_new_test_is_not(self):
+        job_id, d = self.to_gate(path="test/new.txt")
+        self.bin("gate", job_id)
+        self.assertIn("GUARDED: none", (d / "round-1" / "checks.md").read_text())
+        wt = Path(self.job_json(job_id)["worktree"])
+        (wt / "test" / "existing.txt").unlink()
+        (wt / "conftest.py").write_text("collect_ignore = ['test']\n")
+        sh("git", "add", "-A", cwd=wt)
+        sh("git", "commit", "-q", "-m", "drop", cwd=wt)
+        self.bin("gate", job_id)
+        self.assertIn("GUARDED: conftest.py, test/existing.txt", (d / "round-1" / "checks.md").read_text())
 
     def test_unknown_target_is_refused(self):
         res = self.bin("job", "create", "nope", "1", ok=False)

@@ -4,6 +4,26 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### Gate v2, first part (phase 1a)
+
+**What changes**
+- The gate runs `checks.sh` on the job's commit in a throwaway worktree, with a clean environment and an empty HOME.
+- It stores `round-N/checks.junit.xml` (and `merge-checks.junit.xml`); `job.json` gets `gate_report`. A failed test case
+  fails the gate even when the script exits 0. `sandbox` and `cto-reliability` report each test.
+- A branch that changes or deletes an existing test or check script, or adds a `conftest.py` or `.npmrc`, is not merged by
+  the factory (`gate.guarded_paths` in `config.json`).
+
+**Why.** The gate ran in the builder's worktree with the user's environment, and a branch could weaken its own tests.
+
+**To check on your targets.** `checks.sh` must now install its own dependencies (`npm ci`, ...): nothing ignored or
+uncommitted is there. A builder that only appends a test to an existing test file is escalated too.
+
+**Remaining risk**
+- Not a sandbox: the branch's code runs as your user and can read files by absolute path.
+- The JUnit report is written by code the branch controls: it is evidence, not proof.
+- A new test can be empty or already pass on the base (phase 1b: fail-to-pass, flaky, coverage, E2E).
+- The builder's own instructions still describe running `checks.sh` in its worktree.
+
 ### Merge safety and drain parity (phase 0bis)
 
 **What changes**
@@ -16,8 +36,7 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 **Remaining risk**
 - The merge lock is local to one factory clone; a person or another machine can still merge in between.
 - `crew-golden` still has no correction loop and no evolution cycle, and gives the UX and UI reviewers no port.
-- A branch can still weaken the tests that `checks.sh` runs, and uncommitted files in the worktree can influence the gate
-  (both are phase 1).
+- Weakened tests and uncommitted files influencing the gate: addressed by phase 1a above.
 
 ### Documentation base (phase 0)
 

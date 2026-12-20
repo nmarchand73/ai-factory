@@ -6,23 +6,41 @@ Usage:
   gate <job-id> --merge    same, as round-N/merge-checks.md (job merge runs it)
   gate --hook              builder SubagentStop hook: run the checks once, exit 2 on failure
 
-The gate runs the factory's targets/<target>/checks.sh inside the job's worktree,
-so a branch can't change the checks it is judged by. It also fails when the
-branch modifies or deletes a file matching the target's `protected_paths` in
-config.json (fnmatch patterns, where `*` also matches `/`). Adding new files is fine.
+The gate runs the factory's targets/<target>/checks.sh in a fresh worktree of the
+job's commit (nothing uncommitted or ignored), with a clean environment and an
+empty HOME, so checks.sh installs what it needs. This is not a sandbox: the
+branch's code still runs as your user. `gate.pass_env` in config.json names the
+extra variables the checks get.
+
+It fails when the branch modifies or deletes a file matching the target's
+`protected_paths` (fnmatch patterns, where `*` also matches `/`). Adding new files
+is fine. A change to a file matching `gate.guarded_paths` (tests, check scripts;
+plus the target's own `guarded_paths`) does not fail the gate, but it is listed in
+GUARDED and `job merge` hands the job to a person.
+
+checks.sh may write JUnit files into $FACTORY_JUNIT_DIR. The gate stores them as
+round-N/checks.junit.xml (one `checks.sh` case when there are none), and a failed
+test fails the gate whatever the exit code.
 """
 
 import fnmatch
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FACTORY = ROOT / "factory"
 CONFIG = json.loads((FACTORY / "config.json").read_text())
 TAIL = 80
+KEPT_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "SHELL", "USER", "LOGNAME", "BROWSE_NO_SANDBOX")
+GUARDED_WHEN_ADDED = ("conftest.py", ".npmrc")   # a new one changes how the existing tests run
+MAX_REPORT = 5_000_000
 
 
 def die(msg):
@@ -63,13 +81,75 @@ def protected_changes(job):
     return hits
 
 
+def guarded_changes(job):
+    """Changes to the tests and check scripts that judge the branch."""
+    cfg = target_of(job)
+    patterns = CONFIG["gate"]["guarded_paths"] + cfg.get("guarded_paths", [])
+    diff = git(job["worktree"], "diff", "--name-status", f"origin/{cfg['base_branch']}...HEAD")
+    hits = set()
+    for line in diff.splitlines():
+        status, *paths = line.split("\t")
+        if status.startswith("A"):
+            if Path(paths[0]).name in GUARDED_WHEN_ADDED:
+                hits.add(paths[0])
+        elif any(fnmatch.fnmatch(paths[0], p) for p in patterns):
+            hits.add(paths[0])
+    return sorted(hits)
+
+
+def clean_env(scratch):
+    env = {k: os.environ[k] for k in (*KEPT_ENV, *CONFIG["gate"].get("pass_env", [])) if k in os.environ}
+    for name in ("home", "tmp", "junit"):
+        (scratch / name).mkdir()
+    return {**env, "HOME": str(scratch / "home"), "TMPDIR": str(scratch / "tmp"),
+            "FACTORY_JUNIT_DIR": str(scratch / "junit"), "CI": "1"}
+
+
+def read_junit(folder):
+    """(test cases, counts) of the JUnit files the checks wrote; a file that can't be read counts as a failure."""
+    cases = []
+    for f in sorted(folder.glob("*.xml")):
+        try:
+            if f.stat().st_size > MAX_REPORT:
+                raise ValueError("report too large")
+            cases += list(ET.parse(f).getroot().iter("testcase"))
+        except (ET.ParseError, ValueError, OSError) as e:
+            bad = ET.Element("testcase", name=f.name)
+            ET.SubElement(bad, "error", message=f"unreadable report: {e}")
+            cases.append(bad)
+    failed = sum(1 for c in cases if c.find("failure") is not None or c.find("error") is not None)
+    skipped = sum(1 for c in cases if c.find("skipped") is not None)
+    return cases, {"run": len(cases), "failed": failed, "skipped": skipped}
+
+
+def write_junit(path, cases, code, seconds):
+    if not cases:   # no test-level report: one case for the whole script, so there is always a report
+        case = ET.Element("testcase", name="checks.sh", time=str(seconds))
+        if code:
+            ET.SubElement(case, "failure", message=f"exit {code}")
+        cases = [case]
+    root = ET.Element("testsuites")
+    ET.SubElement(root, "testsuite", name="gate").extend(cases)
+    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+
+
 def run_checks(job):
+    """Run checks.sh on the job's commit in a throwaway worktree. Returns (exit, log, seconds, cases, counts)."""
     checks = checks_path(job)
     if not checks.exists():
         die(f"{checks} doesn't exist; run factory/bin/target add or create it")
     start = time.monotonic()
-    res = subprocess.run(["bash", str(checks)], cwd=job["worktree"], capture_output=True, text=True)
-    return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start)
+    with tempfile.TemporaryDirectory(prefix="factory-gate-", ignore_cleanup_errors=True) as tmp:
+        scratch = Path(tmp).resolve()
+        tree = scratch / "tree"
+        git(job["worktree"], "worktree", "add", "--detach", str(tree), "HEAD")
+        try:
+            env = clean_env(scratch)
+            res = subprocess.run(["bash", str(checks)], cwd=tree, env=env, capture_output=True, text=True)
+            cases, counts = read_junit(scratch / "junit")
+        finally:
+            git(job["worktree"], "worktree", "remove", "--force", str(tree))
+    return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start), cases, counts
 
 
 def gate(job_id, merge):
@@ -80,18 +160,23 @@ def gate(job_id, merge):
     round_dir = FACTORY / "jobs" / job_id / f"round-{job['round']}"
     commit = git(worktree, "rev-parse", "HEAD").strip()
     protected = protected_changes(job)
-    code, log, seconds = run_checks(job)
-    verdict = "PASS" if code == 0 and not protected else "FAIL"
+    guarded = guarded_changes(job)
+    code, log, seconds, cases, counts = run_checks(job)
+    verdict = "PASS" if code == 0 and not protected and not counts["failed"] else "FAIL"
+    tests = f"{counts['run']} run, {counts['failed']} failed, {counts['skipped']} skipped" if cases else "not reported"
     name = "merge-checks" if merge else "checks"
+    write_junit(round_dir / f"{name}.junit.xml", cases, code, seconds)
     (round_dir / f"{name}.log").write_text(log)
     tail = "\n".join(log.rstrip().splitlines()[-TAIL:])
     summary = [
         f"checks.sh {'passed' if code == 0 else f'failed with exit {code}'} in {seconds}s",
         f"Protected paths: {'changed: ' + ', '.join(protected) if protected else 'none changed'}",
+        f"Tests: {tests}" + ("" if cases else " (checks.sh writes no JUnit file: only its exit code is known)"),
+        f"Guarded tests and check scripts: {'CHANGED, a person merges this: ' + ', '.join(guarded) if guarded else 'none changed'}",
         f"Commit {commit[:7]}" + (", synced with the latest main before merging" if merge else ""),
     ]
     (round_dir / f"{name}.md").write_text(
-        f"GATE: {verdict}\nCOMMIT: {commit}\n\n"
+        f"GATE: {verdict}\nCOMMIT: {commit}\nTESTS: {tests}\nGUARDED: {', '.join(guarded) or 'none'}\n\n"
         "## Summary\n" + "\n".join(f"- {s}" for s in summary) + "\n\n"
         "## Protected paths\n"
         + ("\n".join(f"- {p}" for p in protected) if protected else "None changed.")
@@ -114,11 +199,12 @@ def hook():
     if not job_file.exists():
         sys.exit(0)  # not a factory job (an eval run, say): nothing to check
     job = json.loads(job_file.read_text())
-    code, log, _ = run_checks(job)
+    code, log, *_ = run_checks(job)
     if code != 0:
         tail = "\n".join(log.rstrip().splitlines()[-40:])
-        print(f"The target's checks.sh fails in your worktree (exit {code}). The gate will reject this "
-              f"build. Fix it, or write STATUS: BLOCKED in build.md if you can't.\n\n{tail}",
+        print(f"The target's checks.sh fails on your last commit (exit {code}), run in a clean worktree as the "
+              f"gate will: commit your fix, and have nothing depend on uncommitted or installed files, or write STATUS: "
+              f"BLOCKED in build.md.\n\n{tail}",
               file=sys.stderr)
         sys.exit(2)
 
