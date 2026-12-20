@@ -4,6 +4,33 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### Gate v2, second part (phase 1b)
+
+**What changes**
+- Levels: the JUnit file name is the level (`unit`, `lint`, `build`, `integration`, `e2e`). A target's `required_levels`
+  must each report a test (`sandbox`: `unit`).
+- Fail-to-pass: the tests a branch adds must fail on the base source plus the branch's tests (`gate.fail_to_pass`:
+  `enforce`, `report` or `off`; one failing test is enough, the others are listed).
+- Flaky: when the checks pass, they run `gate.flaky_reruns` more times (2); a test whose result changes fails the gate.
+- Diff coverage: from LCOV in `$FACTORY_COVERAGE_DIR`, the added executable lines must be covered at least
+  `gate.diff_coverage_min` (80). `sandbox` writes LCOV.
+- `checks.sh` gets no stdin and a run that changes a tracked file fails.
+- `checks.md` and `job.json` `gate_report` carry `FAIL_TO_PASS`, `FLAKY`, `COVERAGE`, `LEVELS`. `job merge`'s re-run of the
+  gate skips fail-to-pass and flaky (it checks levels and coverage again).
+
+**Why.** A green gate said only that a script exited 0: a new test could pass without the change, or pass by luck.
+
+**Found by a real job.** Node refuses `--experimental-test-coverage` in `NODE_OPTIONS`; job 009 stopped on it until
+`sandbox`'s `checks.sh` passed the flag on the command line. Job 009 then merged with 3 of 3 new tests failing without
+the change, no flaky test and 100% diff coverage.
+
+**Remaining risk**
+- Only `sandbox` reports levels and LCOV. `djset` and the archived targets get none of the new checks.
+- A modified existing test is not a "new test": fail-to-pass looks at new test cases only.
+- Coverage counts lines, not assertions. The reports are written by code the branch controls: evidence, not proof.
+- The gate runs the checks up to 5 times per round (main, base, base plus tests, 2 reruns).
+- The builder's prompt does not yet tell it that a new test must fail without its change.
+
 ### Retrospective c004 applied (approver 1.1, reviewer-code 1.1, builder 1.2)
 
 **What changes** (approved by you, one by one in the plan, applied with `evolve apply`)

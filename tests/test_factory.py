@@ -55,6 +55,14 @@ elif agent == "factory-approver":
 '''
 
 
+def header_of(text):
+    out = {}
+    for line in text.split("\n\n", 1)[0].splitlines():
+        key, _, value = line.partition(": ")
+        out[key] = value
+    return out
+
+
 class Factory(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -591,7 +599,93 @@ class Factory(unittest.TestCase):
         self.assertIn('name="b"', (d / "round-1" / "checks.junit.xml").read_text())
         self.bin("job", "sync", job_id)
         self.assertEqual(self.job_json(job_id)["gate_report"],
-                         {"tests": "2 run, 0 failed, 1 skipped", "guarded": []})
+                         {"tests": "2 run, 0 failed, 1 skipped", "guarded": [], "fail_to_pass": "no test file changed",
+                          "flaky": "none", "coverage": "not reported", "levels": "unit 2"})
+
+    # -- gate v2, part 2: levels, fail-to-pass, flaky tests, diff coverage
+    # test/<name>.case holds a string; that test passes when app.txt contains it.
+    CASES = r"""
+xml='<testsuites><testsuite>'
+for f in test/*.case; do
+  [ -e "$f" ] || continue
+  n=$(basename "$f" .case)
+  if grep -qF "$(cat "$f")" app.txt; then xml+="<testcase classname=\"t\" name=\"$n\"/>"
+  else xml+="<testcase classname=\"t\" name=\"$n\"><failure message=\"no\"/></testcase>"; fi
+done
+echo "$xml</testsuite></testsuites>" > "$FACTORY_JUNIT_DIR/unit.xml"
+"""
+
+    def set_config(self, section=None, target=None, **kw):
+        path = self.root / "factory" / "config.json"
+        cfg = json.loads(path.read_text())
+        (cfg["targets"][target] if target else cfg[section]).update(kw)
+        path.write_text(json.dumps(cfg))
+
+    def gated(self, files, number=1):
+        """A job whose branch commits `files` ({path: text}), at the gate."""
+        self.add_issue("me/alpha", number, "t")
+        st = self.gh_state()
+        st.setdefault("prs", {})
+        self.state.write_text(json.dumps(st))
+        job_id, d = self.to_build("alpha", number)
+        for path, text in files.items():
+            self.build_commit(job_id, d, path=path, text=text)
+        self.bin("job", "advance", job_id, "gate")
+        return job_id, d
+
+    def verdict(self, job_id, d, ok=True):
+        self.bin("gate", job_id, ok=ok)
+        return header_of((d / "round-1" / "checks.md").read_text())
+
+    def test_a_new_test_that_fails_without_the_change_passes_fail_to_pass(self):
+        self.checks(self.CASES)
+        job_id, d = self.gated({"app.txt": "hello\nfeature\n", "test/new.case": "feature"})
+        h = self.verdict(job_id, d)
+        self.assertEqual(h["GATE"], "PASS")
+        self.assertEqual(h["FAIL_TO_PASS"], "1 of 1 new tests fail without the change")
+
+    def test_a_new_test_that_already_passes_on_the_base_fails_the_gate(self):
+        self.checks(self.CASES)
+        job_id, d = self.gated({"test/new.case": "hello"})
+        h = self.verdict(job_id, d, ok=False)
+        self.assertEqual(h["GATE"], "FAIL")
+        self.assertIn("0 of 1 new tests fail without the change; pass without it: t::new", h["FAIL_TO_PASS"])
+        self.set_config("gate", fail_to_pass="report")
+        self.assertEqual(self.verdict(job_id, d)["GATE"], "PASS")
+
+    def test_a_flaky_test_fails_the_gate(self):
+        counter = self.tmp / "runs"
+        self.checks(f'n=$(cat "{counter}" 2>/dev/null || echo 0); echo $((n+1)) > "{counter}"\n'
+                    'if [ "$n" = 1 ]; then r=\'<failure message="no"/>\'; else r=""; fi\n'
+                    'echo "<testsuites><testsuite><testcase classname=\\"t\\" name=\\"flaky\\">$r</testcase>'
+                    '</testsuite></testsuites>" > "$FACTORY_JUNIT_DIR/unit.xml"')
+        job_id, d = self.gated({"feature.txt": "x\n"})
+        h = self.verdict(job_id, d, ok=False)
+        self.assertEqual(h["FLAKY"], "t::flaky")
+
+    def test_diff_coverage_below_the_threshold_fails_the_gate(self):
+        self.checks('printf "SF:$PWD/app.txt\\nDA:1,1\\nDA:2,1\\nDA:3,0\\nend_of_record\\n" > "$FACTORY_COVERAGE_DIR/lcov.info"')
+        job_id, d = self.gated({"app.txt": "hello\nb\nc\n"})
+        h = self.verdict(job_id, d, ok=False)
+        self.assertEqual(h["COVERAGE"], "50% (1 of 2 added executable lines)")
+        self.set_config("gate", diff_coverage_min=50)
+        self.assertEqual(self.verdict(job_id, d)["GATE"], "PASS")
+
+    def test_a_required_level_must_report_tests(self):
+        self.set_config(target="alpha", required_levels=["unit", "lint"])
+        self.checks('echo "<testsuite><testcase name=\\"a\\"/></testsuite>" > "$FACTORY_JUNIT_DIR/unit.xml"')
+        job_id, d = self.gated({"feature.txt": "x\n"})
+        h = self.verdict(job_id, d, ok=False)
+        self.assertEqual(h["LEVELS"], "unit 1")
+        self.assertIn("required level(s): lint", (d / "round-1" / "checks.md").read_text())
+        self.checks('for l in unit lint; do echo "<testsuite><testcase name=\\"a\\"/></testsuite>" > "$FACTORY_JUNIT_DIR/$l.xml"; done')
+        h = self.verdict(job_id, d)
+        self.assertEqual((h["GATE"], h["LEVELS"]), ("PASS", "lint 1, unit 1"))
+
+    def test_checks_that_rewrite_tracked_files_fail_the_gate(self):
+        self.checks("echo changed >> app.txt")
+        job_id, d = self.gated({"feature.txt": "x\n"})
+        self.assertIn("changed tracked files: app.txt", self.bin("gate", job_id, ok=False).stdout + (d / "round-1" / "checks.md").read_text())
 
     def test_a_failed_test_fails_the_gate_even_when_the_script_exits_zero(self):
         self.junit('<testcase name="a"><failure message="no"/></testcase>')

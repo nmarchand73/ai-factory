@@ -64,6 +64,7 @@
     "sandbox": {
       "repo": "nmarchand73/factory-sandbox",
       "base_branch": "main",
+      "required_levels": ["unit"],
       "merge_method": "squash",
       "protected_paths": [
         ".github/workflows/*"
@@ -115,6 +116,13 @@
   },
   "gate": {
     "pass_env": [],
+    "fail_to_pass": "enforce",
+    "flaky_reruns": 2,
+    "diff_coverage_min": 80,
+    "test_paths": [
+      "test/*", "tests/*", "*/test/*", "*/tests/*", "*/__tests__/*", "__tests__/*",
+      "*.test.*", "*.spec.*", "test_*.py", "*/test_*.py", "*_test.py", "*_test.go", "conftest.py", "*/conftest.py"
+    ],
     "guarded_paths": [
       "test/*", "tests/*", "*/test/*", "*/tests/*", "*/__tests__/*", "__tests__/*",
       "*.test.*", "*.spec.*", "test_*.py", "*/test_*.py", "*_test.py", "*_test.go",

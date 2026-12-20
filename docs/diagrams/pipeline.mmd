@@ -3,7 +3,7 @@
 flowchart TB
   issues(["GitHub issue<br/>label: factory"])
   route["route · script<br/>reviewers from risk and surfaces"]
-  gate{{"gate · script<br/>checks.sh on the commit, clean worktree and env<br/>JUnit report, guarded tests listed"}}
+  gate{{"gate · script<br/>checks.sh on the commit, clean worktree and env<br/>JUnit by level, fail-to-pass, flaky, diff coverage<br/>guarded tests listed"}}
   diff["route --diff · script<br/>may add security"]
   merge["job merge · script · one at a time per repo<br/>reviewed commit only<br/>merge base, gate again, gh pr merge"]
   human(["Human<br/>you decide"])

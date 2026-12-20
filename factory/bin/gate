@@ -20,7 +20,21 @@ GUARDED and `job merge` hands the job to a person.
 
 checks.sh may write JUnit files into $FACTORY_JUNIT_DIR. The gate stores them as
 round-N/checks.junit.xml (one `checks.sh` case when there are none), and a failed
-test fails the gate whatever the exit code.
+test fails the gate whatever the exit code. The file's name is the level of the
+checks in it (`lint`, `build`, `unit`, `integration`, `e2e`); a target's
+`required_levels` must each report at least one case.
+
+When the checks pass and a JUnit report exists, the gate also asks for evidence that
+the tests mean something (a round's gate; `job merge`'s re-run skips the first two):
+  fail-to-pass  the tests the branch adds must fail on the base source plus the
+                branch's tests (`gate.fail_to_pass`: enforce, report or off)
+  flaky         the checks run `gate.flaky_reruns` more times; a test whose result
+                changes between runs fails the gate
+and, when checks.sh writes LCOV into $FACTORY_COVERAGE_DIR, the share of the branch's
+added executable lines the tests cover must reach `gate.diff_coverage_min`.
+checks.sh must not change tracked files, and it gets no stdin. The settings above may
+also be set per target (`required_levels`, `fail_to_pass`, `flaky_reruns`,
+`diff_coverage_min`, `test_paths`).
 """
 
 import fnmatch
@@ -33,6 +47,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 FACTORY = ROOT / "factory"
@@ -99,27 +114,43 @@ def guarded_changes(job):
 
 def clean_env(scratch):
     env = {k: os.environ[k] for k in (*KEPT_ENV, *CONFIG["gate"].get("pass_env", [])) if k in os.environ}
-    for name in ("home", "tmp", "junit"):
+    for name in ("home", "tmp", "junit", "cov"):
         (scratch / name).mkdir()
     return {**env, "HOME": str(scratch / "home"), "TMPDIR": str(scratch / "tmp"),
-            "FACTORY_JUNIT_DIR": str(scratch / "junit"), "CI": "1"}
+            "FACTORY_JUNIT_DIR": str(scratch / "junit"), "FACTORY_COVERAGE_DIR": str(scratch / "cov"), "CI": "1"}
+
+
+def outcome(case):
+    if case.find("failure") is not None or case.find("error") is not None:
+        return "fail"
+    return "skip" if case.find("skipped") is not None else "pass"
+
+
+def case_id(case):
+    return f"{case.get('classname', '')}::{case.get('name', '')}"
+
+
+def count(cases):
+    outcomes = [outcome(c) for c in cases]
+    return {"run": len(cases), "failed": outcomes.count("fail"), "skipped": outcomes.count("skip")}
 
 
 def read_junit(folder):
-    """(test cases, counts) of the JUnit files the checks wrote; a file that can't be read counts as a failure."""
-    cases = []
+    """(test cases, counts, counts per level) of the JUnit files the checks wrote; a file's name is its level.
+    A file that can't be read counts as a failure."""
+    cases, levels = [], {}
     for f in sorted(folder.glob("*.xml")):
         try:
             if f.stat().st_size > MAX_REPORT:
                 raise ValueError("report too large")
-            cases += list(ET.parse(f).getroot().iter("testcase"))
+            found = list(ET.parse(f).getroot().iter("testcase"))
         except (ET.ParseError, ValueError, OSError) as e:
             bad = ET.Element("testcase", name=f.name)
             ET.SubElement(bad, "error", message=f"unreadable report: {e}")
-            cases.append(bad)
-    failed = sum(1 for c in cases if c.find("failure") is not None or c.find("error") is not None)
-    skipped = sum(1 for c in cases if c.find("skipped") is not None)
-    return cases, {"run": len(cases), "failed": failed, "skipped": skipped}
+            found = [bad]
+        cases += found
+        levels[f.stem] = count(found)
+    return cases, count(cases), levels
 
 
 def write_junit(path, cases, code, seconds):
@@ -133,8 +164,38 @@ def write_junit(path, cases, code, seconds):
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def run_checks(job):
-    """Run checks.sh on the job's commit in a throwaway worktree. Returns (exit, log, seconds, cases, counts)."""
+class Run(NamedTuple):
+    code: int
+    log: str
+    seconds: int
+    cases: list
+    counts: dict
+    levels: dict
+    lcov: dict       # {path: {line: hits}} from the LCOV the checks wrote; {} when none
+    rewritten: list  # tracked files checks.sh changed
+
+
+def parse_lcov(folder, tree):
+    cov, current = {}, None
+    for f in sorted(folder.glob("*.info")):
+        for line in f.read_text(errors="replace").splitlines():
+            if line.startswith("SF:"):
+                path = Path(line[3:])
+                try:
+                    path = path.relative_to(tree) if path.is_absolute() else path
+                except ValueError:
+                    pass
+                current = cov.setdefault(str(path), {})
+            elif line.startswith("DA:") and current is not None:
+                num, _, hits = line[3:].partition(",")
+                if num.isdigit() and hits.split(",")[0].isdigit():
+                    current[int(num)] = max(current.get(int(num), 0), int(hits.split(",")[0]))
+    return cov
+
+
+def run_checks(job, ref="HEAD", overlay=None):
+    """Run checks.sh on a commit of the job in a throwaway worktree. `overlay` = (commit, paths): those files are
+    taken from that commit on top of `ref`."""
     checks = checks_path(job)
     if not checks.exists():
         die(f"{checks} doesn't exist; run factory/bin/target add or create it")
@@ -142,14 +203,125 @@ def run_checks(job):
     with tempfile.TemporaryDirectory(prefix="factory-gate-", ignore_cleanup_errors=True) as tmp:
         scratch = Path(tmp).resolve()
         tree = scratch / "tree"
-        git(job["worktree"], "worktree", "add", "--detach", str(tree), "HEAD")
+        git(job["worktree"], "worktree", "add", "--detach", str(tree), ref)
         try:
+            if overlay:
+                git(tree, "checkout", overlay[0], "--", *overlay[1])
             env = clean_env(scratch)
-            res = subprocess.run(["bash", str(checks)], cwd=tree, env=env, capture_output=True, text=True)
-            cases, counts = read_junit(scratch / "junit")
+            res = subprocess.run(["bash", str(checks)], cwd=tree, env=env, capture_output=True, text=True,
+                                 stdin=subprocess.DEVNULL)
+            cases, counts, levels = read_junit(scratch / "junit")
+            lcov = parse_lcov(scratch / "cov", tree)
+            rewritten = [] if overlay else [l[3:] for l in
+                                            git(tree, "status", "--porcelain", "--untracked-files=no").splitlines()]
         finally:
             git(job["worktree"], "worktree", "remove", "--force", str(tree))
-    return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start), cases, counts
+    return Run(res.returncode, res.stdout + res.stderr, int(time.monotonic() - start), cases, counts, levels,
+               lcov, rewritten)
+
+
+def setting(job, key):
+    """A gate setting: the target's own when it has one, else the factory's."""
+    cfg = target_of(job)
+    return cfg[key] if key in cfg else CONFIG["gate"].get(key)
+
+
+def matches(path, patterns):
+    return any(fnmatch.fnmatch(path, p) for p in patterns)
+
+
+def base_of(job):
+    return git(job["worktree"], "merge-base", "HEAD", f"origin/{target_of(job)['base_branch']}").strip()
+
+
+def changed_files(job):
+    """[(status, path)] of the branch against its base; a rename counts as an add of the new path."""
+    out = []
+    for line in git(job["worktree"], "diff", "--name-status", f"{base_of(job)}..HEAD").splitlines():
+        status, *paths = line.split("\t")
+        out.append((status[0], paths[-1]))
+    return out
+
+
+def fail_to_pass(job, run, round_dir):
+    """(text, ok): do the tests this branch adds fail without its change?"""
+    mode = setting(job, "fail_to_pass") or "off"
+    if mode == "off":
+        return "off", True
+    patterns = setting(job, "test_paths") or []
+    tests = [p for st, p in changed_files(job) if st in "AM" and matches(p, patterns)]
+    if not tests:
+        return "no test file changed", True
+    if not run.cases:
+        return "not verifiable: checks.sh writes no JUnit report", True
+    base = base_of(job)
+    cache = round_dir.parent / f"base-cases-{base[:12]}.json"
+    if cache.exists():
+        base_ids = set(json.loads(cache.read_text()))
+    else:
+        base_ids = {case_id(c) for c in run_checks(job, ref=base).cases}
+        cache.write_text(json.dumps(sorted(base_ids)))
+    new = sorted({case_id(c) for c in run.cases} - base_ids)
+    if not new:
+        return "no new test case", True
+    head = git(job["worktree"], "rev-parse", "HEAD").strip()
+    before = run_checks(job, ref=base, overlay=(head, tests))
+    passing = {case_id(c) for c in before.cases if outcome(c) == "pass"}
+    vacuous = [i for i in new if i in passing]
+    failing = len(new) - len(vacuous)
+    text = f"{failing} of {len(new)} new tests fail without the change"
+    if vacuous:
+        text += "; pass without it: " + ", ".join(vacuous[:5]) + (f" (+{len(vacuous) - 5})" if len(vacuous) > 5 else "")
+    return text, failing > 0 or mode == "report"
+
+
+def flaky_tests(job, first):
+    """Run the checks again `flaky_reruns` times: the tests whose result changes between runs."""
+    seen = {}
+    for c in first.cases:
+        seen.setdefault(case_id(c), set()).add(outcome(c))
+    unstable = set()
+    for _ in range(int(setting(job, "flaky_reruns") or 0)):
+        again = run_checks(job)
+        if again.code != 0 and not again.counts["failed"]:
+            unstable.add(f"checks.sh (exit {again.code})")
+        for c in again.cases:
+            seen.setdefault(case_id(c), set()).add(outcome(c))
+    unstable |= {i for i, o in seen.items() if {"pass", "fail"} <= o}
+    return sorted(unstable)
+
+
+def added_lines(job, exclude):
+    """{path: [line numbers]} the branch adds outside the test files."""
+    diff = git(job["worktree"], "diff", "-U0", "--no-color", f"{base_of(job)}..HEAD")
+    out, current = {}, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else None
+            if current is not None and matches(current, exclude):
+                current = None
+        elif line.startswith("@@") and current:
+            plus = line.split("+", 1)[1].split(" ", 1)[0]
+            start, _, n = plus.partition(",")
+            out.setdefault(current, []).extend(range(int(start), int(start) + int(n or 1)))
+    return out
+
+
+def diff_coverage(job, run):
+    """(text, ok): the share of the branch's added executable lines the tests execute."""
+    if not run.lcov:
+        return "not reported", True
+    added = added_lines(job, setting(job, "test_paths") or [])
+    hit = seen = 0
+    for path, lines in added.items():
+        cov = run.lcov.get(path, {})
+        seen += sum(1 for l in lines if l in cov)
+        hit += sum(1 for l in lines if cov.get(l, 0) > 0)
+    if not seen:
+        return "n/a: no executable line added", True
+    pct = round(100 * hit / seen)
+    floor = setting(job, "diff_coverage_min")
+    return f"{pct}% ({hit} of {seen} added executable lines)", floor is None or pct >= floor
 
 
 def gate(job_id, merge):
@@ -161,22 +333,57 @@ def gate(job_id, merge):
     commit = git(worktree, "rev-parse", "HEAD").strip()
     protected = protected_changes(job)
     guarded = guarded_changes(job)
-    code, log, seconds, cases, counts = run_checks(job)
-    verdict = "PASS" if code == 0 and not protected and not counts["failed"] else "FAIL"
-    tests = f"{counts['run']} run, {counts['failed']} failed, {counts['skipped']} skipped" if cases else "not reported"
+    run = run_checks(job)
+    code, log, seconds, cases, counts = run.code, run.log, run.seconds, run.cases, run.counts
     name = "merge-checks" if merge else "checks"
     write_junit(round_dir / f"{name}.junit.xml", cases, code, seconds)
     (round_dir / f"{name}.log").write_text(log)
+    reasons = []
+    if code:
+        reasons.append(f"checks.sh exit {code}")
+    if protected:
+        reasons.append("protected paths changed")
+    if counts["failed"]:
+        reasons.append(f"{counts['failed']} test(s) failed")
+    if run.rewritten:
+        reasons.append("checks.sh changed tracked files: " + ", ".join(run.rewritten))
+    missing = [l for l in setting(job, "required_levels") or [] if not run.levels.get(l, {}).get("run")]
+    if missing:
+        reasons.append("no test reported for the required level(s): " + ", ".join(missing))
+    f2p, flaky = "not run (the checks failed)", "not run (the checks failed)"
+    if merge:
+        f2p = flaky = "not run (re-check after syncing)"
+    elif not reasons:
+        f2p, ok = fail_to_pass(job, run, round_dir)
+        if not ok:
+            reasons.append("no new test fails without the change")
+        flaky_ids = flaky_tests(job, run) if cases else []
+        flaky = ", ".join(flaky_ids) or ("none" if cases else "not run (no JUnit report)")
+        if flaky_ids:
+            reasons.append("flaky: " + flaky)
+    coverage, covered_ok = diff_coverage(job, run)
+    if not covered_ok:
+        reasons.append(f"diff coverage {coverage} is below {setting(job, 'diff_coverage_min')}%")
+    verdict = "PASS" if not reasons else "FAIL"
+    tests = f"{counts['run']} run, {counts['failed']} failed, {counts['skipped']} skipped" if cases else "not reported"
+    levels = ", ".join(f"{k} {v['run']}" for k, v in run.levels.items()) or "not reported"
     tail = "\n".join(log.rstrip().splitlines()[-TAIL:])
     summary = [
         f"checks.sh {'passed' if code == 0 else f'failed with exit {code}'} in {seconds}s",
         f"Protected paths: {'changed: ' + ', '.join(protected) if protected else 'none changed'}",
         f"Tests: {tests}" + ("" if cases else " (checks.sh writes no JUnit file: only its exit code is known)"),
+        f"Levels reported: {levels}",
+        f"Fail-to-pass: {f2p}",
+        f"Flaky tests: {flaky}",
+        f"Diff coverage: {coverage}",
         f"Guarded tests and check scripts: {'CHANGED, a person merges this: ' + ', '.join(guarded) if guarded else 'none changed'}",
         f"Commit {commit[:7]}" + (", synced with the latest main before merging" if merge else ""),
     ]
+    if reasons:
+        summary.insert(0, "FAIL because: " + "; ".join(reasons))
     (round_dir / f"{name}.md").write_text(
-        f"GATE: {verdict}\nCOMMIT: {commit}\nTESTS: {tests}\nGUARDED: {', '.join(guarded) or 'none'}\n\n"
+        f"GATE: {verdict}\nCOMMIT: {commit}\nTESTS: {tests}\nGUARDED: {', '.join(guarded) or 'none'}\n"
+        f"FAIL_TO_PASS: {f2p}\nFLAKY: {flaky}\nCOVERAGE: {coverage}\nLEVELS: {levels}\n\n"
         "## Summary\n" + "\n".join(f"- {s}" for s in summary) + "\n\n"
         "## Protected paths\n"
         + ("\n".join(f"- {p}" for p in protected) if protected else "None changed.")
@@ -199,7 +406,8 @@ def hook():
     if not job_file.exists():
         sys.exit(0)  # not a factory job (an eval run, say): nothing to check
     job = json.loads(job_file.read_text())
-    code, log, *_ = run_checks(job)
+    res = run_checks(job)
+    code, log = res.code, res.log
     if code != 0:
         tail = "\n".join(log.rstrip().splitlines()[-40:])
         print(f"The target's checks.sh fails on your last commit (exit {code}), run in a clean worktree as the "
