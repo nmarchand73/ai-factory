@@ -17,7 +17,9 @@ This repo holds the factory, not the projects' code: projects are declared in `f
 - Never edit `targets/*/repo` or `workspaces/` by hand: only the scripts touch them.
 - A target's checks live in `targets/<name>/checks.sh` (non-interactive, never rewrites files). The gate runs it in a fresh
   worktree of the commit with a clean environment and an empty HOME (`gate.pass_env` adds variables), so it installs what it
-  needs; it may write JUnit files into `$FACTORY_JUNIT_DIR`. A change to `gate.guarded_paths` (plus the target's
+  needs; it may write JUnit files into `$FACTORY_JUNIT_DIR` (the file name is the level: `unit`, `lint`, `e2e`, ...) and LCOV into
+  `$FACTORY_COVERAGE_DIR`; it gets no stdin and must not change tracked files. `checks.md` also reports `FAIL_TO_PASS`, `FLAKY`,
+  `COVERAGE` and `LEVELS` (settings: `gate.*`, overridable per target). A change to `gate.guarded_paths` (plus the target's
   `guarded_paths`) is listed as `GUARDED` and `job merge` hands the job to a person. Every refusal by `job merge` goes in
   `merge-refusal.md` (posted on the PR): `decision.md` is the approver's and the script never rewrites it.
 - The dashboard only reads files under `factory/`: `config.json`, `jobs/<id>/job.json` and its round files, and

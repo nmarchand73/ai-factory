@@ -556,7 +556,8 @@ def sync(job):
         job["gate"] = checks.get("GATE")
         if "TESTS" in checks:
             job["gate_report"] = {"tests": checks["TESTS"],
-                                  "guarded": [p for p in checks.get("GUARDED", "").split(", ") if p and p != "none"]}
+                                  "guarded": [p for p in checks.get("GUARDED", "").split(", ") if p and p != "none"],
+                                  **{k.lower(): checks[k] for k in ("FAIL_TO_PASS", "FLAKY", "COVERAGE", "LEVELS") if k in checks}}
         if job["agents"] and job["stage"] in {"review", "approve", "merging", "merged", "needs-human"}:
             job["reviews"] = {}
             for r in reviewers(job):
