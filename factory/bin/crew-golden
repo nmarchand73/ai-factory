@@ -120,6 +120,8 @@ if job["stage"] == "gate":
 
 # --- review (code only for sandbox low-risk) ---
 if job["stage"] == "review":
+    sh([ROUTE, JOB_ID, "--diff"])   # as /factory does: the diff may call for the security reviewer
+    job = load()
     rnd = job["round"] or 1
     reviewers = list((job.get("agents") or {}).get("reviewers") or {"code": "haiku"})
     # agents.reviewers is {name: model}

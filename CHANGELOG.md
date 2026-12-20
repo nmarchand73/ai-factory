@@ -4,6 +4,21 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### Merge safety and drain parity (phase 0bis)
+
+**What changes**
+- `job merge` refuses a branch that changed since its review, and pins the head on GitHub (`--match-head-commit`).
+- Merges on one repo run one at a time, so each is gated on a base that has the earlier ones.
+- `crew-golden` (used by `drain --kick`) runs `route --diff`: the diff can call for the security reviewer.
+
+**Why.** An unreviewed commit could be merged, two jobs could break `main` together, and `drain` skipped a security review.
+
+**Remaining risk**
+- The merge lock is local to one factory clone; a person or another machine can still merge in between.
+- `crew-golden` still has no correction loop and no evolution cycle, and gives the UX and UI reviewers no port.
+- A branch can still weaken the tests that `checks.sh` runs, and uncommitted files in the worktree can influence the gate
+  (both are phase 1).
+
 ### Documentation base (phase 0)
 
 **What changes**
@@ -23,5 +38,4 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 - `docs/img/c4-diagrams.png` is a capture of a test project's C4 diagrams and has no source here.
 - The manual's SVG stays hand-written; the test checks its agents and geometry, not its wording.
 - The test checks that names, commands and sections match, not that every sentence is true.
-- Known code gaps, documented but not fixed: a green gate only means `checks.sh` passed; jobs on one repo are not tested
-  together; a merge does not check that the head is the reviewed commit; `drain --kick` skips the diff-based security review.
+- Code gaps found by the audit: three are fixed in phase 0bis above; a green gate still only means `checks.sh` passed.

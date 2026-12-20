@@ -231,7 +231,7 @@ cd "$FACTORY_ROOT" && claude
 
 ```bash
 # Or drain Conductor (creates jobs + kicks factory/bin/crew-golden per job —
-# a SHORTER pipeline than /factory: no diff-based security review, no correction loop, no evolution cycle)
+# a SHORTER pipeline than /factory: no correction loop, no evolution cycle)
 factory/bin/drain --plan
 factory/bin/drain --once --create --kick --max 0 --dry-run
 factory/bin/drain --once --create --kick --max 0

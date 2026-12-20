@@ -7,6 +7,8 @@ This repo holds the factory, not the projects' code: projects are declared in `f
 - `factory/bin/job` is the only writer of `factory/jobs/<id>/job.json`; never edit it by hand.
   Exception for Crew stamps: `factory/bin/crew-session stamp` may append `crew_session_id` /
   `crew_agent_id` / `crew_sessions[]` only — no stage changes.
+- `job merge` merges only the commit that passed the gate before review (`reviewed_commit` in `job.json`; `synced_commit` is
+  that commit with the base merged in), one merge at a time per repo. Any orchestrator runs `route <job> --diff` before reviews.
 - `factory/bin/crew-session` is the **sole Crew API** (start/wait/status/doctor/stamp). The skill never
   embeds raw Crew RPC. Agent prompts for Crew live in `.kiro/agents/factory-*.json`; regenerate with
   `factory/bin/kiro-agents generate`. Only `evolve apply` (and that generator) write those JSON files.
