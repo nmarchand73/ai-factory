@@ -155,8 +155,9 @@ cases, but not months of production use.
   Some graders were wrong (we fixed several after the first retrospective): treat a score as a signal to look, not a verdict.
 - **A green gate only means `checks.sh` passed.** A branch can edit the tests or the `package.json` script that the check
   runs. There is no lint, integration, browser or coverage step unless your `checks.sh` has one.
-- **Jobs on the same repo are not tested together.** Each branch meets `main` at merge time, with no per-repo lock.
-- **`drain --kick` is a shorter pipeline** (`crew-golden`): no diff-based security review and no correction loop.
+- **Jobs on the same repo meet only at merge.** Merges are done one at a time per repo, each gated on a base that has the
+  earlier ones, but reviewers read a branch without them. The lock covers this machine only.
+- **`drain --kick` is a shorter pipeline** (`crew-golden`): no correction loop and no evolution cycle.
 - **The security reviewer has not yet run on a real job.** It is routed and tested, but the jobs so far were cosmetic.
 - **It is not a replacement for review.** The approver merges only when everything passes and nothing sensitive is touched;
   protected paths and anything it doubts go to you.

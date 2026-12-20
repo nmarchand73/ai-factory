@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest tests/test_factory.py
 """
+import fcntl
 import json
 import os
 import shutil
@@ -19,6 +20,39 @@ def sh(*cmd, cwd=None, env=None, ok=True):
     if ok and res.returncode != 0:
         raise AssertionError(f"{cmd} failed:\n{res.stdout}\n{res.stderr}")
     return res
+
+
+# Plays every agent for crew-golden: it writes what the real agent would, and the builder's diff adds innerHTML.
+FAKE_CREW = '''#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+
+if sys.argv[1] != "run":
+    sys.exit(0)
+arg = lambda name: sys.argv[sys.argv.index(name) + 1]
+agent, job_id, root = arg("--agent"), arg("--job"), Path(arg("--cwd"))
+d = root / "factory" / "jobs" / job_id
+job = json.loads((d / "job.json").read_text())
+if agent == "factory-intake":
+    (d / "intake.md").write_text("DECISION: ACCEPT\\nRISK: low\\nSURFACES: none\\nRESCOPED: no\\n\\n## Summary\\n- ok\\n")
+elif agent == "factory-spec-writer":
+    (d / "spec.md").write_text("# spec\\n")
+elif agent == "factory-builder":
+    git = lambda *a: subprocess.run(["git", *a], cwd=job["worktree"], check=True, capture_output=True)
+    (Path(job["worktree"]) / "page.js").write_text("el.innerHTML = name;\\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "feat")
+    git("push", "-q", "origin", job["branch"])
+    state = Path(os.environ["FAKE_GH_STATE"])
+    st = json.loads(state.read_text())
+    st["prs"].setdefault("me/" + job["target"], {})["1"] = {"head": job["branch"], "state": "OPEN"}
+    state.write_text(json.dumps(st))
+    (d / "build.md").write_text("STATUS: READY\\n")
+elif agent.startswith("factory-reviewer-"):
+    (d / f"round-{job['round']}" / f"review-{agent[len('factory-reviewer-'):]}.md").write_text("VERDICT: PASS\\n")
+elif agent == "factory-approver":
+    (d / "decision.md").write_text("APPROVE\\n")
+'''
 
 
 class Factory(unittest.TestCase):
@@ -390,6 +424,106 @@ class Factory(unittest.TestCase):
         path.write_text(json.dumps(job))
         out = self.bin("job", "queue", "alpha").stdout
         self.assertIn("waiting for the author: https://github.com/me/alpha/issues/14", out)
+
+    # -- merge safety and the drain pipeline
+    def to_approved(self, target="alpha", number=1, path="feature.txt", pr=1, text="x\n"):
+        """Drive a job through gate and review to an APPROVE decision."""
+        self.add_issue(f"me/{target}", number, f"t{number}")
+        st = self.gh_state()
+        st.setdefault("prs", {})
+        self.state.write_text(json.dumps(st))
+        job_id, d = self.to_build(target, number)
+        self.build_commit(job_id, d, path=path, pr=pr, text=text)
+        self.bin("job", "advance", job_id, "gate")
+        self.bin("gate", job_id)
+        self.bin("job", "advance", job_id, "review")
+        (d / "round-1" / "review-code.md").write_text("VERDICT: PASS\n")
+        self.bin("job", "advance", job_id, "approve")
+        (d / "decision.md").write_text("APPROVE\n")
+        return job_id, d
+
+    def merge_calls(self):
+        return [c for c in self.gh_state()["calls"] if c[:2] == ["pr", "merge"]]
+
+    def move_main(self, target, path, text="y\n"):
+        seed = self.tmp / f"{target}-seed"
+        (seed / path).write_text(text)
+        sh("git", "add", "-A", cwd=seed)
+        sh("git", "commit", "-q", "-m", "main moved", cwd=seed)
+        sh("git", "push", "-q", str(self.tmp / f"{target}.git"), "main", cwd=seed)
+
+    def test_merge_refuses_a_commit_added_after_the_review(self):
+        job_id, d = self.to_approved()
+        wt = Path(self.job_json(job_id)["worktree"])
+        (wt / "unreviewed.txt").write_text("sneaked in\n")
+        sh("git", "add", "-A", cwd=wt)
+        sh("git", "commit", "-q", "-m", "late", cwd=wt)
+        self.assertIn("needs-human", self.bin("job", "merge", job_id).stdout)
+        self.assertEqual(self.job_json(job_id)["stage"], "needs-human")
+        self.assertEqual(self.merge_calls(), [])
+        self.assertIn("changed since the review", (d / "decision.md").read_text())
+
+    def test_merge_syncs_a_moved_main_and_pins_the_head_it_merges(self):
+        job_id, _ = self.to_approved()
+        self.move_main("alpha", "other.txt")
+        self.assertIn("merged", self.bin("job", "merge", job_id).stdout)
+        [call] = self.merge_calls()
+        pushed = sh("git", "rev-parse", self.job_json(job_id)["synced_commit"],
+                    cwd=self.root / "targets" / "alpha" / "repo").stdout.strip()
+        self.assertEqual(call[call.index("--match-head-commit") + 1], pushed)
+
+    def test_an_interrupted_merge_can_be_resumed_after_the_sync_with_main(self):
+        job_id, _ = self.to_approved()
+        self.move_main("alpha", "other.txt")
+        job = self.job_json(job_id)
+        wt = Path(job["worktree"])
+        sh("git", "fetch", "-q", "origin", "main", cwd=wt)
+        sh("git", "merge", "-q", "--no-edit", "origin/main", cwd=wt)
+        job.update(stage="merging", synced_commit=sh("git", "rev-parse", "HEAD", cwd=wt).stdout.strip())
+        (self.root / "factory" / "jobs" / job_id / "job.json").write_text(json.dumps(job))
+        self.assertIn("merged", self.bin("job", "merge", job_id).stdout)
+
+    def test_a_merge_waits_for_the_other_merge_on_the_same_repo(self):
+        job_id, _ = self.to_approved()
+        lock = open(self.root / "factory" / "jobs" / ".merge-me-alpha.lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        proc = subprocess.Popen([str(self.root / "factory" / "bin" / "job"), "merge", job_id], cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env={**os.environ, **GIT_ENV, **self.env})
+        self.addCleanup(proc.kill)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc.wait(timeout=3)
+        self.assertEqual(self.merge_calls(), [])
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        out, err = proc.communicate(timeout=60)
+        self.assertIn("merged", out, err)
+
+    def test_the_second_of_two_incompatible_jobs_is_not_merged(self):
+        (self.root / "targets" / "alpha" / "checks.sh").write_text(
+            "#!/usr/bin/env bash\nset -e\n! { test -f a.txt && test -f b.txt; }\n")
+        first, _ = self.to_approved(number=1, path="a.txt", pr=1)
+        second, _ = self.to_approved(number=2, path="b.txt", pr=2)
+        self.assertIn("merged", self.bin("job", "merge", first).stdout)
+        sh("git", "push", "-q", str(self.tmp / "alpha.git"),
+           f"{self.job_json(first)['synced_commit']}:main", cwd=self.root / "targets" / "alpha" / "repo")  # what GitHub does
+        self.assertIn("needs-human", self.bin("job", "merge", second).stdout)
+        self.assertEqual(len(self.merge_calls()), 1)
+
+    def test_crew_golden_routes_the_security_reviewer_from_the_diff(self):
+        shutil.copy(SRC / "factory" / "bin" / "crew-golden", self.root / "factory" / "bin" / "crew-golden")
+        stub = self.root / "factory" / "bin" / "crew-session"
+        stub.write_text(FAKE_CREW)
+        stub.chmod(0o755)
+        self.add_issue("me/alpha", 1, "t")
+        st = self.gh_state()
+        st["prs"] = {}
+        self.state.write_text(json.dumps(st))
+        job_id = self.bin("job", "create", "alpha", "1").stdout.strip()
+        res = self.bin("crew-golden", job_id)
+        job = self.job_json(job_id)
+        self.assertIn("security", job["reviews"], res.stdout)
+        self.assertEqual(job["stage"], "merged", res.stdout)
 
     def test_unknown_target_is_refused(self):
         res = self.bin("job", "create", "nope", "1", ok=False)

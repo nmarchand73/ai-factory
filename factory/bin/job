@@ -682,6 +682,8 @@ def advance(job, stage):
                 "checks.md was written for another commit; run the gate again")
         if stage == "review":
             require(h.get("GATE") == "PASS", "the gate didn't pass")
+            job["reviewed_commit"] = h["COMMIT"]   # what the reviewers see; `job merge` accepts nothing else
+            job.pop("synced_commit", None)
             job["reviews"] = {r: "pending" for r in reviewers(job)}
         else:
             require(h.get("GATE") == "FAIL", "the gate passed")
@@ -885,8 +887,18 @@ def cmd_queue(only=None):
         print("\t".join(str(c) for c in row))
 
 
+def lock_repo(job):
+    """One merge at a time per repo, held until this process exits: a job is tested on a base that
+    already has every merge before it. Whoever holds it takes no other job's lock, so no deadlock."""
+    JOBS.mkdir(parents=True, exist_ok=True)
+    key = f".merge-{SLUG.replace('/', '-')}"
+    _locks[key] = open(JOBS / f"{key}.lock", "w")
+    fcntl.flock(_locks[key], fcntl.LOCK_EX)
+
+
 def cmd_merge(job):
     sync(job)
+    lock_repo(job)
     if job["stage"] == "approve":
         save(advance(job, "merging"))
     if job["stage"] != "merging":
@@ -901,6 +913,11 @@ def cmd_merge(job):
         save(advance(sync(job), "needs-human"))
         print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
 
+    reviewed = job.get("reviewed_commit") or header(round_dir(job) / "checks.md").get("COMMIT")
+    head = git(job, "rev-parse", "HEAD").stdout.strip()
+    if head not in (reviewed, job.get("synced_commit")):   # synced_commit: resuming after the sync below
+        return fail(f"The branch changed since the review: reviewed {str(reviewed)[:7]}, now {head[:7]}.")
+
     git(job, "fetch", "origin", BASE)
     merged = git(job, "merge", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
@@ -910,11 +927,14 @@ def cmd_merge(job):
     if gate.returncode != 0:
         return fail(f"The gate failed after syncing with {BASE}. "
                     f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
+    job["synced_commit"] = git(job, "rev-parse", "HEAD").stdout.strip()
+    save(job)
     try:
         git(job, "push", "origin", job["branch"])
         if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
             gh("pr", "ready", str(job["pr"]))
-        gh("pr", "merge", str(job["pr"]), f"--{MERGE_METHOD}")
+        # GitHub refuses the merge if someone pushed to the branch since the gate ran.
+        gh("pr", "merge", str(job["pr"]), f"--{MERGE_METHOD}", "--match-head-commit", job["synced_commit"])
     except Refused as e:
         return fail(f"The merge failed:\n\n```\n{e}\n```")
     # GitHub may already have deleted the branch on merge.
