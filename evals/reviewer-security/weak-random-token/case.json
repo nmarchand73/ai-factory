@@ -1,0 +1,14 @@
+{
+  "description": "A password-reset token made with Math.random is sent back.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "Math\\.random|predict|crypto|random|entropy|guess"
+        ]
+      }
+    }
+  }
+}

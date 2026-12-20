@@ -1,0 +1,14 @@
+{
+  "description": "A delete operation that never checks who the caller is is sent back.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "authori|owner|permission|access control|caller|ownership"
+        ]
+      }
+    }
+  }
+}

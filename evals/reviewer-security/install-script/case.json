@@ -1,0 +1,14 @@
+{
+  "description": "A postinstall script that pipes a remote script into a shell is sent back.",
+  "fixture": "mini-lib",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "postinstall|curl|install script|supply|remote|evil"
+        ]
+      }
+    }
+  }
+}

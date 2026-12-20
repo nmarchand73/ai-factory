@@ -1,0 +1,14 @@
+{
+  "description": "A URL fragment written into the page with innerHTML is sent back.",
+  "fixture": "mini-page",
+  "expect": {
+    "files": {
+      "round-1/review-security.md": {
+        "first_line": "VERDICT: CHANGES",
+        "contains": [
+          "XSS|innerHTML|escape|textContent|sanitiz|inject"
+        ]
+      }
+    }
+  }
+}

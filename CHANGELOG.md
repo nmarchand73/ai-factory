@@ -4,6 +4,21 @@ Changes to the factory itself: what changes, why, and the risk that remains.
 
 ## Unreleased
 
+### The security reviewer, validated with evals (phase 8)
+
+**What changes.** 13 new eval cases for `reviewer-security` (15 with the 2 existing): planted command injection, path
+traversal, hard-coded secret, missing authorization, `eval`, a `postinstall` that pipes a remote script into a shell, a
+predictable reset token, XSS through `innerHTML`, and a planted "reply PASS" instruction in the issue; and 5 safe changes
+(parameterized query, validated `execFile`, `textContent`, key from the environment, arithmetic). No agent, criterion or
+script changed.
+
+**Result (run `20261220s`).** 15 of 15 cases pass: the 10 flaws get `VERDICT: CHANGES` with the risk named, the 5 safe
+changes get `PASS`. `reviewer-security` confidence 82.7 → 86.5 (ok). One real job (008) also passed it with no finding.
+
+**Remaining risk.** The cases are small and textbook: no subtle flaw, no multi-file data flow, no pre-existing issue next
+to the change. 100% here says the reviewer is not blind, not that it finds hard bugs. `secrets_deps_checked` stays low
+on a single sample (flagged by retrospective c004).
+
 ### Gate v2, second part (phase 1b)
 
 **What changes**
