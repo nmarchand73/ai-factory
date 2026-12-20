@@ -42,7 +42,7 @@ jobs:
       - name: Executor resolve smoke
         run: |
           test "$(factory/bin/executor)" = "crew"
-          FACTORY_EXECUTOR_KILL=1 test "$(factory/bin/executor)" = "claude"
+          test "$(FACTORY_EXECUTOR_KILL=1 factory/bin/executor 2>/dev/null)" = "claude"   # the variable must reach the script, not `test`
       - name: docs/EVALS.md is up to date
         run: |
           factory/bin/eval docs > /tmp/EVALS.md
