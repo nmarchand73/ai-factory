@@ -21,6 +21,12 @@ jobs:
           git config --global user.name ci
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
+      - name: Chrome diagnostic (temporary)
+        continue-on-error: true
+        run: |
+          which google-chrome chromium chromium-browser || true
+          google-chrome --version || true
+          timeout 20 google-chrome --headless=new --disable-gpu --no-sandbox --remote-debugging-port=0 --user-data-dir=/tmp/diag about:blank 2>&1 | grep -v dbus | head -20 || true
       - name: Unit tests
         env:
           BROWSE_NO_SANDBOX: "1"   # the runner image restricts Chrome's sandbox
