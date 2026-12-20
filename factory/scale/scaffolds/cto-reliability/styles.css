@@ -1,0 +1,307 @@
+:root {
+  --bg: #07090d;
+  --panel: rgba(16, 20, 28, 0.92);
+  --ink: #eaf0f8;
+  --muted: #8b97ab;
+  --line: #2a3448;
+  --accent: #7eb6ff;
+  --ok: #5dcaa0;
+  --bad: #e08b7a;
+  --sans: "Space Grotesk", "Avenir Next", sans-serif;
+  --mono: "IBM Plex Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--ink);
+  font-family: var(--sans);
+  background: var(--bg);
+}
+
+.stars {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.35), transparent),
+    radial-gradient(1px 1px at 40% 60%, rgba(255, 255, 255, 0.25), transparent),
+    radial-gradient(1px 1px at 78% 28%, rgba(255, 255, 255, 0.3), transparent),
+    radial-gradient(900px 500px at 70% -10%, rgba(126, 182, 255, 0.2), transparent 55%),
+    radial-gradient(700px 400px at 0% 80%, rgba(93, 202, 160, 0.08), transparent 50%);
+  pointer-events: none;
+}
+
+.top, .stage { position: relative; z-index: 1; }
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.75rem 2rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.eyebrow {
+  margin: 0 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4vw, 2.8rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  animation: rise 0.55s ease both;
+}
+
+.lede {
+  margin: 0.5rem 0 0;
+  max-width: 34rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.status-block { text-align: right; }
+
+.status-label {
+  margin: 0 0 0.25rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  color: var(--accent);
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 1rem;
+  padding: 1.15rem 2rem 2.5rem;
+}
+
+.viewport, .side {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+  padding: 1rem;
+}
+
+.scene {
+  position: relative;
+  height: 24rem;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #121826 0%, #0a0d14 65%, #07090d);
+  perspective: 1000px;
+  overflow: hidden;
+  margin-bottom: 0.9rem;
+}
+
+.grid-floor {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  bottom: -5%;
+  height: 55%;
+  background-image:
+    linear-gradient(rgba(126, 182, 255, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(126, 182, 255, 0.12) 1px, transparent 1px);
+  background-size: 36px 36px;
+  transform: rotateX(72deg);
+  transform-origin: center top;
+  mask-image: linear-gradient(180deg, transparent, #000 35%, transparent);
+}
+
+.vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 40%, transparent 35%, rgba(0, 0, 0, 0.45) 100%);
+  pointer-events: none;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: none;
+  place-content: center;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  letter-spacing: 0.02em;
+  z-index: 2;
+}
+
+.scene.empty .placeholder { display: grid; }
+
+.progress {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 1.25rem;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  z-index: 3;
+  overflow: hidden;
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+  transition: width 0.35s ease;
+}
+
+.model {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 8rem;
+  height: 10rem;
+  margin: -5rem 0 0 -4rem;
+  transform-style: preserve-3d;
+  animation: orbit 10s linear infinite;
+  z-index: 2;
+}
+
+.lamp3d {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+
+.shade3d {
+  position: absolute;
+  left: 18%;
+  top: 8%;
+  width: 64%;
+  height: 28%;
+  background: linear-gradient(180deg, #f2f6ff, #9eb6d8);
+  border-radius: 50% 50% 12% 12%;
+  box-shadow:
+    0 0 40px rgba(126, 182, 255, 0.35),
+    inset 0 -10px 20px rgba(0, 0, 0, 0.15);
+}
+
+.stem3d {
+  position: absolute;
+  left: 48%;
+  top: 34%;
+  width: 5px;
+  height: 40%;
+  background: linear-gradient(#d7e4f7, #6d829e);
+  transform: rotate(8deg);
+  transform-origin: top center;
+  border-radius: 2px;
+}
+
+.foot3d {
+  position: absolute;
+  left: 28%;
+  bottom: 10%;
+  width: 44%;
+  height: 10%;
+  background: radial-gradient(ellipse at center, #8aa0bc, #3d4b5e);
+  border-radius: 50%;
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+#go {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 0.9rem 1.2rem;
+  color: #07090d;
+  background: var(--accent);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+#go:hover { filter: brightness(1.08); transform: translateY(-1px); }
+#go:disabled { opacity: 0.55; cursor: wait; transform: none; }
+
+.asset {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.asset code { color: var(--accent); }
+
+.side h2 {
+  margin: 0 0 0.85rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.log {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  min-height: 15rem;
+}
+
+.log li {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+  animation: rise 0.3s ease both;
+}
+
+.log li.fail { color: #f0b2a6; }
+.log li.ok { color: var(--ok); font-weight: 600; }
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+code { font-family: var(--mono); color: var(--accent); }
+
+@keyframes orbit {
+  from { transform: rotateX(-16deg) rotateY(0deg); }
+  to { transform: rotateX(-16deg) rotateY(360deg); }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 900px) {
+  .stage { grid-template-columns: 1fr; padding: 1rem; }
+  .top { padding: 1.25rem 1rem; }
+  .scene { height: 18rem; }
+}

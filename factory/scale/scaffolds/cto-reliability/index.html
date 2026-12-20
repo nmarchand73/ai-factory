@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Studio 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="stars" aria-hidden="true"></div>
+  <header class="top">
+    <div>
+      <p class="eyebrow">visualiseur produit</p>
+      <h1>Studio 3D</h1>
+      <p class="lede">Chargez le mesh depuis un CDN capricieux. Les essais s’enchaînent jusqu’à l’arrivée du modèle.</p>
+    </div>
+    <div class="status-block">
+      <p class="status-label">état</p>
+      <p id="status" class="status">modèle non chargé</p>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="viewport">
+      <div id="scene" class="scene empty" aria-label="Scène 3D">
+        <div class="grid-floor"></div>
+        <div class="vignette"></div>
+        <div id="model" class="model" hidden>
+          <div class="lamp3d">
+            <div class="shade3d"></div>
+            <div class="stem3d"></div>
+            <div class="foot3d"></div>
+          </div>
+        </div>
+        <p id="placeholder" class="placeholder">Aucun mesh · cliquez charger</p>
+        <div id="progress" class="progress" hidden>
+          <span id="progress-bar"></span>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button type="button" id="go">Charger le modèle</button>
+        <p class="asset">cdn.example / <code>lampe.glb</code></p>
+      </div>
+    </section>
+
+    <aside class="side">
+      <h2>Journal réseau</h2>
+      <ol id="log" class="log"></ol>
+      <p class="hint">Même scénario en CLI : <code>node demo.mjs</code>. La factory brancherait <code>retryWithBackoff</code> sur ce chargement.</p>
+    </aside>
+  </main>
+  <script src="viz.js"></script>
+</body>
+</html>

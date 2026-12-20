@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Todos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="wash" aria-hidden="true"></div>
+  <main class="app">
+    <header class="top">
+      <div>
+        <p class="eyebrow">aujourd’hui</p>
+        <h1>Todos</h1>
+        <p class="lede">Ajouter, terminer, prioriser. Les urgentes restent impossibles à manquer.</p>
+      </div>
+      <div class="meter" aria-live="polite">
+        <p id="stats" class="stats">0 restantes</p>
+        <div class="meter-track"><span id="meter-fill" class="meter-fill"></span></div>
+      </div>
+    </header>
+
+    <form id="form" class="composer" autocomplete="off">
+      <input id="input" type="text" name="title" placeholder="Nouvelle tâche…" maxlength="120" required />
+      <label class="urgent-toggle">
+        <input id="urgent" type="checkbox" />
+        <span>Urgent</span>
+      </label>
+      <button type="submit">Ajouter</button>
+    </form>
+
+    <section class="lists">
+      <div class="col open-col">
+        <h2>À faire <span id="count-open" class="count">0</span></h2>
+        <ul id="open" class="todos"></ul>
+      </div>
+      <div class="col done-col">
+        <h2>Fait <span id="count-done" class="count">0</span></h2>
+        <ul id="done" class="todos"></ul>
+      </div>
+    </section>
+  </main>
+  <script src="board.js"></script>
+</body>
+</html>

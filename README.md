@@ -128,8 +128,8 @@ NG AI Factory is a fork of ZazenCodes' [software factory v2](https://github.com/
 projects from outside them instead of being copied into each; per-agent confidence scores, eval cases and an eval judge;
 the health board; the retrospective and the approved, versioned, measured self-improvement loop; application
 documentation by the builder; diff-based security routing; per-agent and per-project costs; project archiving; a
-dashboard with GitHub links; an interactive bilingual manual; optional [KiroCrew](docs/KIROCREW.md) execution
-(default after golden e2e) with dual dashboards. The full list is in [ORIGIN](docs/ORIGIN.md).
+dashboard with GitHub links; an interactive bilingual manual; [KiroCrew](docs/KIROCREW.md) as the default executor
+(policy, drain, backup/health) with dual dashboards. The full list is in [ORIGIN](docs/ORIGIN.md).
 
 ## What to expect, honestly
 
@@ -161,7 +161,9 @@ cases, but not months of production use.
 | `factory/bin/crew-health` · `--notify` | gateway / stuck jobs / disk / cost-cap alerts (optional Slack) |
 | `factory/bin/crew-backup` | backup / restore `jobs`, `evolution`, Crew home (caches excluded) |
 | `factory/bin/crew-policy-smoke` | deny/allow checks for `factory/crew-policy.json` |
-| `factory/bin/drain --plan` · `--once` | Phase 3 queue drain / thin Conductor (`job.json` sole ledger) |
+| `factory/bin/crew-policy-live-probe` | live intake deny of `execute_bash` (run in Terminal) |
+| `factory/bin/drain --plan` · `--once` | queue drain / thin Conductor (`job.json` sole ledger) |
+| `factory/bin/unlock-live-e2e.command` | Terminal one-shot: gh + doctor + policy probe + drain |
 
 Factory dashboard: `cd factory && python3 -m http.server`, then <http://localhost:8000/dashboard.html>.  
 Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
@@ -171,8 +173,9 @@ Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
 - **[Manual](docs/manuel-factory.html)** (English and French, interactive), or
   [view it in the browser](https://htmlpreview.github.io/?https://github.com/nmarchand73/ai-factory/blob/main/docs/manuel-factory.html)
 - [Agent evals and confidence](docs/EVALS.md) · [Self-improvement](docs/EVOLUTION.md) · [Health KPIs](docs/HEALTH.md)
-- [KiroCrew executor](docs/KIROCREW.md) · [human runbook](docs/KIROCREW_RUNBOOK.md) · [e2e gates](docs/KIROCREW_E2E.md)
-  (default `FACTORY_EXECUTOR=crew` after golden sandbox job)
+- [KiroCrew](docs/KIROCREW.md) · [runbook](docs/KIROCREW_RUNBOOK.md) · [e2e gates](docs/KIROCREW_E2E.md) ·
+  [scale lifecycle test](docs/KIROCREW_SCALE.md) (`factory/bin/scale-lifecycle`)
+  (default `FACTORY_EXECUTOR=crew`; policy + drain shipped)
 - [AGENTS.md](AGENTS.md): rules for working on the factory itself
 
 ## Configuration and tests
@@ -180,13 +183,15 @@ Crew dashboard: <http://localhost:5477> (sign-in via `kirocrew token`).
 `factory/config.json`: `concurrency`, `max_rounds`, reviewer models per risk and per surface, projects under `targets`,
 prices for the cost report. Agent models are the `model:` line of `.claude/agents/*.md`; restart the session after editing one.
 
-Optional executor: `FACTORY_EXECUTOR=crew|claude` (default **crew** after golden e2e). Crew costs come from
-session `turn_stats.cost_usd` when present — see [KIROCREW.md](docs/KIROCREW.md). Do not invent costs.
+Executor: `FACTORY_EXECUTOR=crew|claude` (default **crew**). Crew costs come from session `turn_stats.cost_usd` when
+present — see [KIROCREW.md](docs/KIROCREW.md). Do not invent costs. Copy `factory/crew.env.example` → `factory/crew.env`
+for local pins/env.
 
 ```bash
 python3 -m unittest tests/test_factory.py tests/test_eval.py tests/test_evolve.py tests/test_metrics.py tests/test_target.py tests/test_crew_session.py tests/test_kiro_agents.py tests/test_executor.py tests/test_crew_ops.py tests/test_drain.py
 factory/bin/kiro-agents generate --check
 factory/bin/crew-policy-smoke
+# live (Terminal, gateway up): factory/bin/unlock-live-e2e.command
 ```
 
 ## Layout
@@ -194,8 +199,8 @@ factory/bin/crew-policy-smoke
 ```
 .claude/skills/factory, .claude/agents    the orchestrator and the stage agents
 .kiro/agents/factory-*.json               Crew agent specs (generated; evolve refreshes)
-factory/                                  config.json, bin/ (the scripts), dashboard.html, evolution/
+factory/                                  config, pins, crew-policy, bin/, dashboard, systemd/
 evals/                                    eval cases, fixtures, judge rubrics, baselines/
 targets/<name>/checks.sh, notes.md        per-project checks and guidance
-docs/                                     manual, EVALS, EVOLUTION, HEALTH, KIROCREW, screenshots
+docs/                                     manual, EVALS, EVOLUTION, HEALTH, KIROCREW*, screenshots
 ```

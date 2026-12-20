@@ -14,7 +14,7 @@ __pycache__/
 !/factory/crew-e2e.env.example
 /factory/backups/
 /factory/.drain.lock
-
-.DS_Store
 /factory/.crew-probe-home/
 /factory/jobs/_policy-probe*/
+/factory/bin/__pycache__/
+.DS_Store
