@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Atelier Nord — Lampe Arc</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Outfit:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="atmosphere" aria-hidden="true"></div>
+  <header class="top">
+    <p class="brand">Atelier Nord</p>
+    <nav class="nav" aria-label="Principal">
+      <a href="#product">Produit</a>
+      <a href="#reviews">Avis</a>
+      <button type="button" id="cart" class="cart-pill" aria-live="polite">Panier · 0</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="product" class="hero">
+      <div class="photo-wrap">
+        <div class="photo" aria-hidden="true">
+          <div class="lamp">
+            <span class="shade"></span>
+            <span class="arm"></span>
+            <span class="base"></span>
+            <span class="glow"></span>
+          </div>
+        </div>
+      </div>
+      <div class="info">
+        <p class="eyebrow">Éclairage · édition limitée</p>
+        <h1>Lampe Arc</h1>
+        <p class="price"><span>129</span>&nbsp;€</p>
+        <p class="desc">Aluminium brossé, LED chaude 2700&nbsp;K, bras articulé. Conçue pour les bureaux étroits — livrée en 48&nbsp;h.</p>
+        <ul class="specs">
+          <li>Hauteur 48–72&nbsp;cm</li>
+          <li>5&nbsp;W · dimmable</li>
+          <li>Garantie 2&nbsp;ans</li>
+        </ul>
+        <div class="cta-row">
+          <button type="button" id="add">Ajouter au panier</button>
+          <p id="cart-flash" class="cart-flash" hidden>Ajouté</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="reviews" class="reviews">
+      <div class="reviews-head">
+        <div>
+          <h2>Avis clients</h2>
+          <p class="reviews-sub">Contenu non fiable — affiché en texte uniquement.</p>
+        </div>
+        <button type="button" id="fire" class="ghost">Simuler un avis XSS</button>
+      </div>
+      <p id="verdict" class="verdict" hidden></p>
+      <ul id="feed" class="feed"></ul>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

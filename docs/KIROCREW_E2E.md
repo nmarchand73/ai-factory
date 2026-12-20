@@ -1,15 +1,17 @@
-# E2E gates (Phase 1)
+# E2E gates (KiroCrew)
 
 | Gate | How | Pass |
 |---|---|---|
-| Unit | `python3 -m unittest tests/test_*.py` + `kiro-agents generate --check` | green on this branch |
-| Eval shadow | Prepare + execute under mock/crew; per-agent overall ≥ baseline − 5 or recorded exception | mock + **live** `intake/clear-small` via `eval execute` (wrote `intake.md`) |
-| Live adapter | Gateway up + `factory/bin/crew-smoke` / `crew-session run` | **proven** (`kirocrew-lite` + intake/spec/builder + `factory-reviewer-code` → `VERDICT: PASS`, USD cost stamped) |
-| Multistage dry-run | `factory/bin/crew-dry-run` (intake→spec→builder, no gate/PR) | **proven** `crew-dry-run-20261203` (3 sessions stamped, cost ≈ $0.31, intake/spec/build + HELLO.md) |
-| Golden job | Full factory job (gate + PR) with `FACTORY_EXECUTOR=crew` + approval profile | **PASS** `005-add-a-clamp-min` → [PR #10](https://github.com/nmarchand73/factory-sandbox/pull/10) merged; gate PASS; code PASS; APPROVE; 5 crew sessions; cost ≈ $0.61 |
+| Unit | `python3 -m unittest tests/test_*.py` + `kiro-agents generate --check` + `crew-policy-smoke` | CI on `main` |
+| Eval shadow | Prepare + execute under mock/crew | mock + live `intake/clear-small` via `eval execute` |
+| Live adapter | Gateway up + `crew-smoke` / `crew-session run` | proven (`kirocrew-lite` + stage agents; USD stamped when present) |
+| Multistage dry-run | `factory/bin/crew-dry-run` | proven (intake→spec→builder) |
+| Golden job | `crew-golden` through gate + PR | **PASS** `005-add-a-clamp-min` → [PR #10](https://github.com/nmarchand73/factory-sandbox/pull/10) |
+| Tool policy | `crew-policy-smoke` + `crew-policy-live-probe` | static smoke + live `DENIED:` (no `execute_bash`) |
+| Drain | `drain --plan` / `--once --kick --dry-run` | plan errors=0; dry-run kick path OK |
 | Evolve | Protected agents blocked; apply refreshes `.kiro/agents` | unit-tested |
 
-Golden green → default executor promoted to `crew` (override with `FACTORY_EXECUTOR=claude`). Rollback: set `FACTORY_EXECUTOR=claude` and restore agent JSON if needed.
+Default executor is `crew`. Rollback: `FACTORY_EXECUTOR=claude`.
 
 ## Golden record (`005-add-a-clamp-min`)
 
@@ -23,17 +25,17 @@ Golden green → default executor promoted to `crew` (override with `FACTORY_EXE
 | Decision | APPROVE → `job merge` → **merged** |
 | PR | https://github.com/nmarchand73/factory-sandbox/pull/10 |
 
-## Live smoke (human)
+## Live verify (Terminal)
+
+Cursor’s agent shell may block `gh` and writes under `KIROCREW_HOME`. Prefer a normal Terminal:
 
 ```bash
-export PATH="/tmp/kirocrew-venv/bin:$PATH"   # or your kirocrew install
-export KIROCREW_HOME="$HOME/.kiro/crew-ai-factory"
-export KIROCREW_PORT=5477
-kirocrew gateway --port 5477 --approval reads --no-crons   # leave running
-# other terminal, factory repo:
+factory/bin/unlock-live-e2e.command
+# or step by step:
 factory/bin/crew-smoke
-factory/bin/crew-session run --agent factory-intake --job demo --cwd "$PWD" --prompt '…'
-factory/bin/crew-dry-run
+factory/bin/crew-policy-live-probe
+factory/bin/drain --plan
+factory/bin/drain --once --kick --max 0 --dry-run
 ```
 
 ## Headless wait note

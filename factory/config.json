@@ -79,6 +79,38 @@
       "protected_paths": [
         ".github/workflows/*"
       ]
+    },
+    "cto-reliability": {
+      "repo": "nmarchand73/cto-reliability",
+      "base_branch": "main",
+      "merge_method": "squash",
+      "protected_paths": [
+        ".github/workflows/*"
+      ],
+      "archived": true
+    },
+    "cto-threatwatch": {
+      "repo": "nmarchand73/cto-threatwatch",
+      "base_branch": "main",
+      "merge_method": "squash",
+      "protected_paths": [
+        ".github/workflows/*"
+      ],
+      "security_paths": [
+        "app.js",
+        "index.html",
+        "check.mjs"
+      ],
+      "archived": true
+    },
+    "cto-kanban": {
+      "repo": "nmarchand73/cto-kanban",
+      "base_branch": "main",
+      "merge_method": "squash",
+      "protected_paths": [
+        ".github/workflows/*"
+      ],
+      "archived": true
     }
   },
   "evals": {

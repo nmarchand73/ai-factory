@@ -1,0 +1,659 @@
+#!/usr/bin/env bash
+# Scale lifecycle test: create → wire → issues → status → decom
+# Docs: docs/KIROCREW_SCALE.md
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SCALE="$ROOT/factory/scale"
+BIN="$ROOT/factory/bin"
+# Local working clones for create/scaffold — outside the factory tree (sibling folder).
+# Factory target clones stay in targets/<name>/repo/; these are only for T1 scaffold push.
+REPOS_DIR="${SCALE_REPOS_DIR:-$(cd "$ROOT/.." && pwd)/factory-scale-demos}"
+OWNER="${SCALE_OWNER:-nmarchand73}"
+FORCE_SCAFFOLD="${SCALE_FORCE_SCAFFOLD:-0}"
+KEEP_REPOS="${SCALE_KEEP_REPOS:-0}"
+# serve/demo copy scaffolds → factory-scale-demos (1=yes). Set 0 after factory merges
+# so serve doesn't wipe shipped PRs.
+SERVE_SYNC="${SCALE_SERVE_SYNC:-1}"
+
+REPOS="cto-reliability cto-threatwatch cto-kanban"
+
+pass() { echo "PASS  $*"; }
+fail() { echo "FAIL  $*" >&2; return 1; }
+# stderr so $(start_static) only captures the pid on stdout
+info() { echo "→ $*" >&2; }
+
+repo_desc() {
+  case "$1" in
+    cto-reliability) echo "Studio 3D — chargement modèle + retryWithBackoff" ;;
+    cto-threatwatch) echo "Boutique — fiche produit + avis XSS-safe" ;;
+    cto-kanban) echo "Todos — liste de tâches avec urgents" ;;
+  esac
+}
+
+issue_title() {
+  case "$1" in
+    cto-reliability) echo "Studio 3D : réessayer le chargement du modèle" ;;
+    cto-threatwatch) echo "Boutique : avis clients sans XSS" ;;
+    cto-kanban) echo "Todos : liste claire, urgents visibles" ;;
+  esac
+}
+
+usage() {
+  cat <<EOF
+Usage: factory/bin/scale-lifecycle <command>
+
+Lifecycle (idempotent until decom):
+  prep       T0  env checks, concurrency=3, evolve cycle start
+  create     T1  ensure GitHub repos + push scaffolds
+  wire       T2  ensure factory targets, notes, security_paths, labels
+  issues     T3  open issue #1 per product (max 3 factory issues each)
+  status         budget + target + repo snapshot
+  links [--open] GitHub issue + PR progress URLs (optional: open in browser)
+  serve          start demo apps + open browsers (Boutique :8875, Studio :8876, Todos :8877)
+  serve-stop     stop demo HTTP servers started by serve
+  demo           run reliability Chaos Kitten CLI (node demo.mjs)
+  pull           git pull in each local demo clone (after PRs merge)
+  decom      T6  stop apps, close issues, archive targets, delete repos
+
+  up         prep + create + wire + issues
+
+Env:
+  SCALE_OWNER=nmarchand73
+  SCALE_REPOS_DIR=…/factory-scale-demos   CTO demo clones (default: sibling of AI Factory)
+  SCALE_FORCE_SCAFFOLD=1   rewrite scaffold even if package.json exists
+  SCALE_KEEP_REPOS=1       decom archives targets only (keep GitHub repos)
+
+Local clones: ../factory-scale-demos/<name>/
+Apps: Boutique :8875 · Studio 3D :8876 · Todos :8877
+GitHub progress: scale-lifecycle links [--open]
+Run in Terminal.app. Show/score: docs/KIROCREW_SCALE.md
+EOF
+}
+
+PID_FILE="$REPOS_DIR/.scale-serve.pids"
+# 887x avoids Sommet OVNI (and others) which often bind :8765.
+THREAT_PORT="${SCALE_THREAT_PORT:-8875}"
+RELIABILITY_PORT="${SCALE_RELIABILITY_PORT:-8876}"
+KANBAN_PORT="${SCALE_KANBAN_PORT:-8877}"
+
+need() { command -v "$1" >/dev/null || fail "missing command: $1"; }
+
+cmd_prep() {
+  cd "$ROOT"
+  need gh
+  need python3
+  need lsof
+  export KIROCREW_HOME="${KIROCREW_HOME:-$HOME/.kiro/crew-ai-factory}"
+  export KIROCREW_PORT="${KIROCREW_PORT:-5477}"
+  export FACTORY_CREW_TRANSPORT="${FACTORY_CREW_TRANSPORT:-http}"
+  export FACTORY_CREW_FORCE_HEADLESS="${FACTORY_CREW_FORCE_HEADLESS:-1}"
+  export FACTORY_CREW_APPROVAL_MODE="${FACTORY_CREW_APPROVAL_MODE:-trust}"
+  export PATH="/tmp/kirocrew-venv/bin:/opt/homebrew/bin:${PATH}"
+
+  info "gh user: $(gh api user -q .login)"
+  if ! lsof -nP -iTCP:"$KIROCREW_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    fail "gateway not listening on $KIROCREW_PORT — start: kirocrew gateway --port $KIROCREW_PORT --approval reads --no-crons"
+  fi
+  pass "gateway on $KIROCREW_PORT"
+
+  "$BIN/crew-session" doctor >/dev/null
+  pass "crew-session doctor"
+
+  python3 - <<'PY'
+import json
+from pathlib import Path
+p = Path("factory/config.json")
+cfg = json.loads(p.read_text())
+if cfg.get("concurrency") != 3:
+    cfg["concurrency"] = 3
+    p.write_text(json.dumps(cfg, indent=2) + "\n")
+    print("concurrency → 3")
+else:
+    print("concurrency already 3")
+PY
+
+  "$BIN/evolve" cycle start 2>/dev/null || "$BIN/evolve" cycle status || true
+  pass "prep (T0)"
+}
+
+ensure_repo() {
+  local name="$1"
+  if gh repo view "$OWNER/$name" >/dev/null 2>&1; then
+    info "repo exists: $OWNER/$name"
+  else
+    gh repo create "$OWNER/$name" --public --description "$(repo_desc "$name")" --clone=false
+    pass "created $OWNER/$name"
+  fi
+}
+
+ensure_local_clone() {
+  local name="$1"
+  local dest="$REPOS_DIR/$name"
+  mkdir -p "$REPOS_DIR"
+  if [[ -d "$dest/.git" ]]; then
+    info "local clone exists: $dest"
+    git -C "$dest" fetch origin --quiet 2>/dev/null || true
+    git -C "$dest" checkout main 2>/dev/null || git -C "$dest" checkout -B main
+    git -C "$dest" pull --ff-only origin main 2>/dev/null || true
+  else
+    rm -rf "$dest"
+    info "cloning $OWNER/$name → $dest"
+    gh repo clone "$OWNER/$name" "$dest" -- --quiet
+  fi
+}
+
+push_scaffold() {
+  local name="$1"
+  local src="$SCALE/scaffolds/$name"
+  local dest="$REPOS_DIR/$name"
+  ensure_local_clone "$name"
+  (
+    cd "$dest"
+    if [[ "$FORCE_SCAFFOLD" != "1" && -f package.json ]]; then
+      info "scaffold present — skip ($name); SCALE_FORCE_SCAFFOLD=1 to rewrite"
+      npm test
+      pass "npm test: $name (existing)"
+      return 0
+    fi
+    # Copy scaffold over working tree without removing .git
+    rsync -a --exclude .git "$src"/ ./
+    git add -A
+    if git diff --cached --quiet; then
+      info "no scaffold changes ($name)"
+    else
+      git commit -m "chore: scale scaffold for $name"
+    fi
+    git branch -M main
+    git push -u origin main
+    pass "scaffold pushed: $name → $dest"
+    npm test
+    pass "npm test: $name"
+  )
+}
+
+cmd_create() {
+  cd "$ROOT"
+  need gh
+  need rsync
+  mkdir -p "$REPOS_DIR"
+  info "scale repos folder: $REPOS_DIR"
+  for name in $REPOS; do
+    ensure_repo "$name"
+    push_scaffold "$name"
+  done
+  pass "create (T1) — clones in $REPOS_DIR"
+}
+
+ensure_target() {
+  local name="$1"
+  if python3 -c "import json; c=json.load(open('factory/config.json')); raise SystemExit(0 if '$name' in c.get('targets',{}) else 1)"; then
+    info "target exists: $name"
+  else
+    "$BIN/target" add "$name" "$OWNER/$name" --base main --merge squash
+    pass "target added: $name"
+  fi
+}
+
+cmd_wire() {
+  cd "$ROOT"
+  for name in $REPOS; do
+    ensure_target "$name"
+    install -m 0755 "$SCALE/targets/checks.sh" "targets/$name/checks.sh"
+    cp "$SCALE/targets/$name.notes.md" "targets/$name/notes.md"
+    "$BIN/target" check "$name"
+    pass "target check: $name"
+  done
+
+  python3 - <<'PY'
+import json
+from pathlib import Path
+p = Path("factory/config.json")
+cfg = json.loads(p.read_text())
+t = cfg.setdefault("targets", {}).setdefault("cto-threatwatch", {})
+want = ["app.js", "index.html", "check.mjs"]
+cur = list(t.get("security_paths") or [])
+merged = list(dict.fromkeys(cur + want))
+if merged != cur:
+    t["security_paths"] = merged
+    p.write_text(json.dumps(cfg, indent=2) + "\n")
+    print("security_paths →", merged)
+else:
+    print("security_paths already set")
+PY
+
+  for name in $REPOS; do
+    gh label create factory --repo "$OWNER/$name" --color "0E8A16" --force >/dev/null 2>&1 || true
+    gh label create factory:needs-info --repo "$OWNER/$name" --color "FBCA04" --force >/dev/null 2>&1 || true
+    gh label create factory:needs-human --repo "$OWNER/$name" --color "D93F0B" --force >/dev/null 2>&1 || true
+  done
+  pass "wire (T2)"
+}
+
+factory_issue_count() {
+  gh issue list --repo "$OWNER/$1" --state all --label factory --limit 100 --json number --jq 'length'
+}
+
+ensure_issue() {
+  local repo="$1" title="$2" body_file="$3"
+  local existing count
+  existing=$(gh issue list --repo "$OWNER/$repo" --state open --label factory \
+    --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+  if [[ -n "$existing" ]]; then
+    info "issue already open: $OWNER/$repo#$existing"
+    return 0
+  fi
+  count=$(factory_issue_count "$repo")
+  if (( count >= 3 )); then
+    fail "BUDGET EXHAUSTED: $OWNER/$repo has $count factory issues (max 3)"
+  fi
+  info "budget $repo: $count/3 — creating issue"
+  gh issue create --repo "$OWNER/$repo" --label factory --title "$title" --body-file "$body_file"
+}
+
+cmd_issues() {
+  cd "$ROOT"
+  for name in $REPOS; do
+    ensure_issue "$name" "$(issue_title "$name")" "$SCALE/issues/$name.md"
+  done
+  pass "issues (T3)"
+  cmd_status
+  cmd_links
+}
+
+cmd_status() {
+  cd "$ROOT"
+  echo "=== scale status (owner=$OWNER) ==="
+  echo "local clones: $REPOS_DIR"
+  for name in $REPOS; do
+    local repo_ok=no local_ok=no
+    gh repo view "$OWNER/$name" >/dev/null 2>&1 && repo_ok=yes
+    [[ -d "$REPOS_DIR/$name/.git" ]] && local_ok=yes
+    local tgt
+    tgt=$(python3 -c "import json;c=json.load(open('factory/config.json'));t=c.get('targets',{}).get('$name');
+print('archived' if t and t.get('archived') else ('active' if t else 'missing'))")
+    local count
+    count=$(factory_issue_count "$name" 2>/dev/null || echo "?")
+    printf "%-18s github=%-3s local=%-3s target=%-8s factory_issues=%s\n" \
+      "$name" "$repo_ok" "$local_ok" "$tgt" "$count"
+  done
+  "$BIN/job" queue 2>/dev/null || true
+}
+
+cmd_links() {
+  cd "$ROOT"
+  local do_open=0
+  [[ "${1:-}" == "--open" ]] && do_open=1
+  echo "=== GitHub progress (issues + PRs) ==="
+  for name in $REPOS; do
+    if ! gh repo view "$OWNER/$name" >/dev/null 2>&1; then
+      echo
+      echo "## $OWNER/$name  (repo missing)"
+      continue
+    fi
+    local repo_url issues_url prs_url
+    repo_url="https://github.com/$OWNER/$name"
+    issues_url="$repo_url/issues?q=is%3Aissue+label%3Afactory"
+    prs_url="$repo_url/pulls?q=is%3Apr"
+    echo
+    echo "## $OWNER/$name"
+    echo "repo:    $repo_url"
+    echo "issues:  $issues_url"
+    echo "PRs:     $prs_url"
+    echo "--- factory issues ---"
+    gh issue list --repo "$OWNER/$name" --label factory --state all --limit 10 \
+      --json number,title,state,url \
+      --jq '.[] | "  #\(.number) [\(.state)] \(.title)\n    \(.url)"' \
+      2>/dev/null || echo "  (none)"
+    echo "--- pull requests ---"
+    gh pr list --repo "$OWNER/$name" --state all --limit 10 \
+      --json number,title,state,url,isDraft \
+      --jq '.[] | "  #\(.number) [\(.state)\(if .isDraft then ", draft" else "" end)] \(.title)\n    \(.url)"' \
+      2>/dev/null || echo "  (none)"
+    if [[ "$do_open" -eq 1 ]]; then
+      open "$issues_url" 2>/dev/null || true
+      open "$prs_url" 2>/dev/null || true
+    fi
+  done
+  # Factory jobs → PR links when recorded
+  echo
+  echo "=== factory jobs (issue_url / pr_url from job.json) ==="
+  python3 - <<'PY'
+import json
+from pathlib import Path
+jobs = Path("factory/jobs")
+targets = {"cto-reliability", "cto-threatwatch", "cto-kanban"}
+if not jobs.exists():
+    print("  (no jobs dir)")
+    raise SystemExit(0)
+rows = []
+for d in sorted(jobs.iterdir()):
+    jf = d / "job.json"
+    if not jf.exists():
+        continue
+    try:
+        j = json.loads(jf.read_text())
+    except Exception:
+        continue
+    if j.get("target") not in targets:
+        continue
+    issue = j.get("issue_url") or (f"#{j['issue']}" if j.get("issue") else "")
+    pr = j.get("pr_url") or (f"#{j['pr']}" if j.get("pr") else "")
+    rows.append((j.get("id"), j.get("target"), j.get("stage"), issue, pr))
+if not rows:
+    print("  (no scale jobs yet — appear after /factory run or drain create)")
+else:
+    for jid, tgt, stage, issue, pr in rows:
+        print(f"  {jid}  {tgt}  stage={stage}")
+        print(f"    issue: {issue or '(none)'}")
+        print(f"    pr:    {pr or '(none yet)'}")
+PY
+  pass "links"
+}
+
+free_port() {
+  local port="$1"
+  local pids i
+  for i in 1 2 3 4 5; do
+    pids=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)
+    [[ -z "$pids" ]] && return 0
+    info "port $port busy (pids: $pids) — killing"
+    # shellcheck disable=SC2086
+    kill -9 $pids 2>/dev/null || true
+    sleep 0.4
+  done
+  pids=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)
+  if [[ -n "$pids" ]]; then
+    fail "could not free port $port (still held by: $pids)"
+  fi
+}
+
+wait_http() {
+  local url="$1" label="$2" i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if curl -sf -o /dev/null --max-time 1 "$url"; then
+      pass "$label up at $url"
+      return 0
+    fi
+    sleep 0.2
+  done
+  fail "$label failed to respond at $url"
+}
+
+cmd_serve_stop() {
+  if [[ -f "$PID_FILE" ]]; then
+    while read -r pid; do
+      [[ -n "$pid" ]] || continue
+      kill "$pid" 2>/dev/null || true
+      # kill process group if started with setsid-style background
+      kill -- -"$pid" 2>/dev/null || true
+    done < "$PID_FILE"
+    rm -f "$PID_FILE"
+  fi
+  free_port "$THREAT_PORT"
+  free_port "$RELIABILITY_PORT"
+  free_port "$KANBAN_PORT"
+  pass "serve-stop"
+}
+
+start_static() {
+  # usage: start_static <dir> <port> → prints pid
+  # Cache-Control: no-store so demos never stick on stale CSS/JS.
+  # nohup + helper file: servers must survive after scale-lifecycle exits.
+  local dir="$1" port="$2" log helper pid
+  log="$REPOS_DIR/.serve-${port}.log"
+  helper="$REPOS_DIR/.serve-${port}.py"
+  free_port "$port"
+  cat > "$helper" <<'PY'
+import os
+import sys
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+port = int(sys.argv[1])
+root = sys.argv[2]
+os.chdir(root)
+
+class NoCacheHandler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        super().end_headers()
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+httpd = ThreadingHTTPServer(("127.0.0.1", port), NoCacheHandler)
+httpd.serve_forever()
+PY
+  # Detach in a new session (portable; macOS has no setsid).
+  pid=$(
+    python3 - "$helper" "$port" "$dir" "$log" <<'LAUNCH'
+import os, subprocess, sys
+helper, port, root, log = sys.argv[1:5]
+with open(log, "ab", buffering=0) as lf:
+    proc = subprocess.Popen(
+        [sys.executable, helper, port, root],
+        stdin=subprocess.DEVNULL,
+        stdout=lf,
+        stderr=lf,
+        start_new_session=True,
+        close_fds=True,
+    )
+print(proc.pid)
+LAUNCH
+  )
+  echo "$pid" >> "$PID_FILE"
+  echo "$pid"
+}
+
+sync_demo_ui() {
+  # serve/demo read factory-scale-demos/, not scaffolds/. Same sync for ALL three apps.
+  local name="$1"
+  local src="$SCALE/scaffolds/$name"
+  local dest="$REPOS_DIR/$name"
+  local bust
+  bust=$(date +%s)
+  [[ -d "$src" ]] || fail "missing scaffold $src"
+  [[ -d "$dest" ]] || fail "missing local clone $dest — run create first"
+  if [[ "$SERVE_SYNC" != "1" ]]; then
+    info "SCALE_SERVE_SYNC=0 — leave $dest unchanged"
+    return 0
+  fi
+  case "$name" in
+    cto-threatwatch)
+      cp "$src/styles.css" "$src/app.js" "$src/check.mjs" "$dest/"
+      [[ -f "$src/package.json" ]] && cp "$src/package.json" "$dest/"
+      [[ -f "$src/README.md" ]] && cp "$src/README.md" "$dest/"
+      sed -e "s|href=\"styles.css\"|href=\"styles.css?v=${bust}\"|" \
+          -e "s|src=\"app.js\"|src=\"app.js?v=${bust}\"|" \
+          "$src/index.html" > "$dest/index.html"
+      ;;
+    cto-kanban)
+      cp "$src/styles.css" "$src/board.js" "$src/check.mjs" "$dest/"
+      [[ -f "$src/package.json" ]] && cp "$src/package.json" "$dest/"
+      [[ -f "$src/README.md" ]] && cp "$src/README.md" "$dest/"
+      sed -e "s|href=\"styles.css\"|href=\"styles.css?v=${bust}\"|" \
+          -e "s|src=\"board.js\"|src=\"board.js?v=${bust}\"|" \
+          "$src/index.html" > "$dest/index.html"
+      ;;
+    cto-reliability)
+      # Visual arena + CLI. Don't clobber a shipped retryWithBackoff unless forced.
+      cp "$src/demo.mjs" "$src/package.json" "$src/styles.css" "$src/viz.js" "$dest/"
+      mkdir -p "$dest/test"
+      [[ -f "$src/test/identity.test.js" ]] && cp "$src/test/identity.test.js" "$dest/test/"
+      [[ -f "$src/README.md" ]] && cp "$src/README.md" "$dest/"
+      sed -e "s|href=\"styles.css\"|href=\"styles.css?v=${bust}\"|" \
+          -e "s|src=\"viz.js\"|src=\"viz.js?v=${bust}\"|" \
+          "$src/index.html" > "$dest/index.html"
+      if [[ "$FORCE_SCAFFOLD" == "1" ]] || ! grep -q "retryWithBackoff" "$dest/index.js" 2>/dev/null; then
+        cp "$src/index.js" "$dest/"
+      else
+        info "reliability index.js already has retryWithBackoff — kept (SCALE_FORCE_SCAFFOLD=1 to rewrite)"
+      fi
+      if grep -q "chaosKitten" "$dest/index.js" 2>/dev/null && ! grep -q "retryWithBackoff" "$dest/index.js" 2>/dev/null; then
+        cp "$src/index.js" "$dest/"
+      fi
+      ;;
+    *)
+      fail "unknown demo app: $name"
+      ;;
+  esac
+  info "synced scaffold → $dest"
+}
+
+cmd_serve() {
+  cd "$ROOT"
+  need python3
+  need curl
+  need lsof
+  mkdir -p "$REPOS_DIR"
+
+  # Same treatment for all three apps: sync scaffolds, then serve all HTTP demos.
+  for name in $REPOS; do
+    [[ -d "$REPOS_DIR/$name" ]] || fail "missing local clone $REPOS_DIR/$name — run create first"
+    sync_demo_ui "$name"
+  done
+  [[ -f "$REPOS_DIR/cto-threatwatch/index.html" ]] || fail "missing threatwatch index.html"
+  [[ -f "$REPOS_DIR/cto-reliability/index.html" ]] || fail "missing reliability index.html"
+  [[ -f "$REPOS_DIR/cto-kanban/index.html" ]] || fail "missing kanban index.html"
+
+  cmd_serve_stop >/dev/null 2>&1 || true
+  : > "$PID_FILE"
+
+  local threat_pid reliability_pid kanban_pid
+  threat_pid=$(start_static "$REPOS_DIR/cto-threatwatch" "$THREAT_PORT")
+  reliability_pid=$(start_static "$REPOS_DIR/cto-reliability" "$RELIABILITY_PORT")
+  kanban_pid=$(start_static "$REPOS_DIR/cto-kanban" "$KANBAN_PORT")
+
+  wait_http "http://127.0.0.1:$THREAT_PORT/" "Boutique"
+  wait_http "http://127.0.0.1:$RELIABILITY_PORT/" "Studio 3D"
+  wait_http "http://127.0.0.1:$KANBAN_PORT/" "Todos"
+
+  echo
+  info "Boutique        http://127.0.0.1:$THREAT_PORT/   (pid $threat_pid)"
+  info "Studio 3D       http://127.0.0.1:$RELIABILITY_PORT/   (pid $reliability_pid)"
+  info "Todos           http://127.0.0.1:$KANBAN_PORT/   (pid $kanban_pid)"
+  info "CLI             factory/bin/scale-lifecycle demo"
+  echo
+
+  local bust
+  bust=$(date +%s)
+  open "http://127.0.0.1:$THREAT_PORT/?v=$bust"
+  sleep 0.7
+  open "http://127.0.0.1:$RELIABILITY_PORT/?v=$bust"
+  sleep 0.7
+  open "http://127.0.0.1:$KANBAN_PORT/?v=$bust"
+
+  pass "serve — les trois démos visuelles tournent"
+  echo "Cache-Control: no-store. À voir :"
+  echo "  • :$THREAT_PORT Boutique — fiche + avis XSS"
+  echo "  • :$RELIABILITY_PORT Studio 3D — charger le modèle"
+  echo "  • :$KANBAN_PORT Todos — urgents visibles"
+}
+
+cmd_demo() {
+  local dest="$REPOS_DIR/cto-reliability"
+  [[ -d "$dest" ]] || fail "missing $dest — run create first"
+  sync_demo_ui cto-reliability
+  (cd "$dest" && npm test && node demo.mjs)
+  pass "demo (reliability Chaos Kitten)"
+}
+
+cmd_pull() {
+  mkdir -p "$REPOS_DIR"
+  for name in $REPOS; do
+    if [[ -d "$REPOS_DIR/$name/.git" ]]; then
+      info "pull $name"
+      git -C "$REPOS_DIR/$name" pull --ff-only origin main
+    else
+      ensure_local_clone "$name"
+    fi
+  done
+  pass "pull — local demos match origin/main"
+}
+
+cmd_decom() {
+  cd "$ROOT"
+  cmd_serve_stop >/dev/null 2>&1 || true
+  for name in $REPOS; do
+    gh issue list --repo "$OWNER/$name" --state open --label factory --json number \
+      --jq '.[].number' 2>/dev/null | while read -r n; do
+      [[ -n "$n" ]] || continue
+      gh issue close "$n" --repo "$OWNER/$name" --comment "scale lifecycle T6 decom" || true
+    done
+    "$BIN/target" archive "$name" 2>/dev/null || info "archive skip: $name"
+  done
+  "$BIN/metrics" write 2>/dev/null || true
+
+  if [[ "$KEEP_REPOS" == "1" ]]; then
+    info "SCALE_KEEP_REPOS=1 — GitHub repos kept; local clones in $REPOS_DIR kept"
+  else
+    for name in $REPOS; do
+      if gh repo view "$OWNER/$name" >/dev/null 2>&1; then
+        info "deleting $OWNER/$name"
+        gh repo delete "$OWNER/$name" --yes
+      fi
+      if [[ -d "$REPOS_DIR/$name" ]]; then
+        info "removing local clone $REPOS_DIR/$name"
+        rm -rf "$REPOS_DIR/$name"
+      fi
+    done
+  fi
+
+  local bad=0
+  for name in $REPOS; do
+    if [[ "$KEEP_REPOS" != "1" ]] && gh repo view "$OWNER/$name" >/dev/null 2>&1; then
+      echo "FAIL  repo still exists: $OWNER/$name" >&2
+      bad=1
+    else
+      pass "github cleared or kept: $name"
+    fi
+    if [[ "$KEEP_REPOS" != "1" && -d "$REPOS_DIR/$name" ]]; then
+      echo "FAIL  local clone still present: $REPOS_DIR/$name" >&2
+      bad=1
+    elif [[ "$KEEP_REPOS" != "1" ]]; then
+      pass "local clone cleared: $name"
+    fi
+  done
+  [[ "$bad" -eq 0 ]] && pass "decom (T6)" || fail "decom (T6)"
+}
+
+cmd_up() {
+  cmd_prep
+  cmd_create
+  cmd_wire
+  cmd_issues
+  echo
+  echo "Next (manual / show):"
+  echo "  1. factory/bin/scale-lifecycle links --open  # GitHub issues + PRs"
+  echo "  2. factory/bin/scale-lifecycle serve         # Threatwatch + Kanban"
+  echo "  3. factory/bin/scale-lifecycle demo          # Chaos Kitten CLI"
+  echo "  4. kirocrew token --port 5477 && open http://localhost:5477"
+  echo "  5. cd factory && python3 -m http.server 8000  → dashboard"
+  echo "  6. claude → /factory run"
+  echo "  7. Re-run: scale-lifecycle links   # watch PR progress"
+  echo "  8. After merge: pull && serve && demo && links"
+  echo "  9. docs/KIROCREW_SCALE.md → decom"
+}
+
+main() {
+  local cmd="${1:-}"
+  case "$cmd" in
+    prep) cmd_prep ;;
+    create) cmd_create ;;
+    wire) cmd_wire ;;
+    issues) cmd_issues ;;
+    status) cmd_status ;;
+    links) shift; cmd_links "${1:-}" ;;
+    serve) cmd_serve ;;
+    serve-stop) cmd_serve_stop ;;
+    demo) cmd_demo ;;
+    pull) cmd_pull ;;
+    decom) cmd_decom ;;
+    up|all-setup) cmd_up ;;
+    -h|--help|help|"") usage ;;
+    *) usage; fail "unknown command: $cmd" ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,19 @@
+{
+  "id": "c004",
+  "status": "open",
+  "started": "2026-12-04T02:31:46Z",
+  "closed": null,
+  "skill_versions": {
+    "agent:approver": "1.0",
+    "agent:builder": "1.1",
+    "agent:intake": "1.0",
+    "agent:reviewer-code": "1.0",
+    "agent:reviewer-security": "1.0",
+    "agent:reviewer-ui": "1.1",
+    "agent:reviewer-ux": "1.2",
+    "agent:spec-writer": "1.2",
+    "skill:factory": "1.1",
+    "notes:djset": "1.0",
+    "notes:sandbox": "1.0"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "name": "cto-kanban",
+  "version": "1.0.0",
+  "scripts": { "test": "node check.mjs" }
+}
